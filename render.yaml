@@ -1,0 +1,30 @@
+services:
+  - type: worker
+    name: numbers-bot
+    runtime: python
+    plan: starter
+    buildCommand: pip install -r requirements.txt
+    startCommand: python main.py
+    envVars:
+      - key: BOT_TOKEN
+        sync: false
+      - key: ADMIN_ID
+        sync: false
+      - key: DB_GROUP_ID
+        sync: false
+      - key: REPORT_GROUP_ID
+        sync: false
+      - key: NUMBERS_API_KEY
+        sync: false
+      - key: NUMBERS_API_BASE_URL
+        sync: false
+      - key: BINANCE_ID
+        sync: false
+      - key: BEP20_ADDRESS
+        sync: false
+      - key: DEFAULT_MIN_DEPOSIT
+        sync: false
+      - key: DP_FEE
+        sync: false
+      - key: MAINTENANCE_FEE
+        sync: false
