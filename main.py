@@ -12,12 +12,13 @@ from aiogram.utils.chat_action import ChatActionSender
 
 from config import (
     BOT_TOKEN, ADMIN_ID, REPORT_GROUP_ID,
-    BINANCE_ID, BEP20_ADDRESS, DP_FEE, MAINTENANCE_FEE, PORT,
+    BINANCE_ID, BEP20_ADDRESS, DP_FEE, MAINTENANCE_FEE, PORT, DB_GROUP_ID
 )
 from db import Store
 import numbers_api
 from keyboard import (
-    main_menu, quick_keyboard,
+    main_menu, quick_keyboard, quantity_kb,
+    number_actions_kb, otp_only_kb,
     deposit_methods, admin_deposit_kb,
 )
 
@@ -30,11 +31,14 @@ def markup_price(api_price: float) -> float:
 def fmt_usd(v: float) -> str:
     return f"${v:.2f}"
 
+class BuyFlow(StatesGroup):
+    waiting_qty = State()
+
 class Deposit(StatesGroup):
     amount = State()
     proof = State()
 
-# ---------------- START / PERMANENT KEYBOARD ----------------
+# ---------------- START / PERSISTENT KEYBOARD ----------------
 
 @router.message(CommandStart())
 async def start(message: Message, store: Store):
@@ -43,195 +47,247 @@ async def start(message: Message, store: Store):
     await store.save_user(uid)
     await message.answer(
         f"👋 Welcome, <b>{message.from_user.first_name}</b>!\n"
-        f"💼 Your balance: <b>{store.get_balance(uid):.2f}$</b>",
+        f"<tg-emoji emoji-id=\"5368324170671202286\">✨</tg-emoji> "
+        f"Your balance: <b>{store.get_balance(uid):.2f}$</b>",
         reply_markup=main_menu(), parse_mode="HTML",
     )
-    # Permanent keyboard একবারই সেট হবে, বারবার "Quick menu:" প্রিন্ট হবে না
-    await message.answer("Use the buttons below anytime:", reply_markup=quick_keyboard())
+    await message.answer("Use the menu below anytime:", reply_markup=quick_keyboard())
 
 @router.message(F.text == "💼 Balance")
 @router.callback_query(F.data == "balance")
 async def balance(event, store: Store):
+    uid = event.from_user.id
+    txt = f"💼 Balance: <b>{store.get_balance(uid):.2f}$</b>"
     if isinstance(event, CallbackQuery):
         await event.answer()
-        await event.message.edit_text(
-            f"💼 Balance: <b>{store.get_balance(event.from_user.id):.2f}$</b>",
-            reply_markup=main_menu(), parse_mode="HTML",
-        )
+        await event.message.edit_text(txt, reply_markup=main_menu(), parse_mode="HTML")
     else:
-        await event.answer(
-            f"💼 Balance: <b>{store.get_balance(event.from_user.id):.2f}$</b>",
-            parse_mode="HTML",
-        )
+        await event.answer(txt, parse_mode="HTML")
 
 @router.message(F.text == "❓ Help")
 async def help_msg(message: Message):
     await message.answer(
         "📖 <b>Help</b>\n"
-        "• 🛒 Buy — Buy China number\n"
+        "• 🛒 Buy — Buy China numbers (choose quantity)\n"
         "• 💰 Deposit — Add balance\n"
         "• 💼 Balance — Check balance\n"
-        "• Cancel button will appear while searching",
+        "• Use Copy buttons to copy number/OTP instantly.",
         parse_mode="HTML",
     )
 
-# ---------------- BUY (CHINA ONLY + CANCEL) ----------------
+# ---------------- BUY FLOW (QTY + CANCEL + REFRESH) ----------------
 
-def cancel_kb(nid: str):
-    from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
-    return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="❌ Cancel Number", callback_data=f"cancel:{nid}", style="danger")]
-    ])
-
-async def process_buy_china(msg: Message, uid: int, store: Store):
+async def show_quantity_selector(msg_or_cb, store: Store):
     panels = await numbers_api.get_panels("tg")
     if not panels.get("ok") or not panels.get("panels"):
-        return await msg.answer("No panels available.", reply_markup=main_menu())
-
+        return await msg_or_cb.answer("No panels available.")
     panel_id = str(panels["panels"][0]["id"])
     countries = await numbers_api.get_countries(panel_id, "tg")
     if not countries.get("ok") or not countries.get("countries"):
-        return await msg.answer("No countries found.")
-
+        return await msg_or_cb.answer("No countries found.")
     china = next((c for c in countries["countries"] if c["name"].lower() == "china"), None)
     if not china:
-        return await msg.answer("❌ China is currently not available.")
-
-    country_id = str(china["country_id"])
-    prices = await numbers_api.get_prices(panel_id, "tg", country_id)
+        return await msg_or_cb.answer("❌ China is currently not available.")
+    prices = await numbers_api.get_prices(panel_id, "tg", str(china["country_id"]))
     if not prices.get("ok") or not prices.get("prices"):
-        return await msg.answer("❌ Out of stock for China.")
+        return await msg_or_cb.answer("❌ Out of stock for China.")
+    chosen = next((lvl for lvl in prices["prices"] if lvl.get("stock") is None or lvl.get("stock", 0) > 0), None)
+    if not chosen:
+        return await msg_or_cb.answer("❌ Out of stock for China.")
+    unit_price = markup_price(chosen["price"])
 
-    chosen = next(
-        (lvl for lvl in prices["prices"] if lvl.get("stock") is None or lvl.get("stock", 0) > 0),
-        None,
+    txt = (
+        f"🇨🇳 <b>China Number</b>\n"
+        f"Unit price: <b>{fmt_usd(unit_price)}</b>\n"
+        f"How many numbers do you want to buy?"
     )
-    if chosen is None:
-        return await msg.answer("❌ Out of stock for China.")
-
-    user_price = markup_price(chosen["price"])
-    if not store.sub_balance(uid, user_price):
-        return await msg.answer(
-            f"❌ Insufficient balance. Required: {fmt_usd(user_price)}",
-            reply_markup=main_menu(),
-        )
-
-    loading_msg = await msg.answer(
-        f"⏳ Buying China number (${user_price:.2f})...\n[░░░░░░░░░░] 0%"
-    )
-
-    async with ChatActionSender.typing(bot=msg.bot, chat_id=msg.chat.id):
-        res = await numbers_api.buy_number(
-            panel_id, "tg", country_id, max_price=user_price, sub_user=str(uid)
-        )
-
-    if not res.get("ok"):
-        store.add_balance(uid, user_price)
-        err = res.get("error", "")
-        message_txt = res.get("message", "unknown")
-        if err == "no_stock":
-            await loading_msg.edit_text("❌ Out of stock right now for China. Balance refunded.")
-        else:
-            await loading_msg.edit_text(f"❌ Failed: {message_txt} (balance refunded)")
-        return
-
-    nid = res["number"]["id"]
-    # Store active purchase for cancel safety
-    store.users.setdefault(uid, {})["active_nid"] = nid
-    store.users[uid]["active_price"] = user_price
-
-    for i in range(1, 11):
-        bar = "█" * i + "░" * (10 - i)
-        await loading_msg.edit_text(
-            f"⏳ Searching China number...\n[{bar}] {i*10}%",
-            reply_markup=cancel_kb(nid)
-        )
-        await asyncio.sleep(0.5)
-
-    for _ in range(30):
-        await asyncio.sleep(5)
-        st = await numbers_api.get_number(nid)
-        if not st.get("ok"):
-            continue
-        n = st["number"]
-        if n["status"] in ("ready", "otp_received"):
-            phone = n.get("phone", "")
-            otp = n.get("otp") or []
-            otp_code = otp[0]["code"] if otp else "—"
-            await loading_msg.edit_text(
-                f"✅ <b>Success!</b>\n📱 Number: <code>{phone}</code>\n🔑 OTP: <code>{otp_code}</code>",
-                parse_mode="HTML",
-                reply_markup=None,
-            )
-            # remove active purchase
-            store.users[uid].pop("active_nid", None)
-            store.users[uid].pop("active_price", None)
-            try:
-                await msg.bot.send_message(
-                    REPORT_GROUP_ID,
-                    f"📱 <code>{phone}</code>\n🔑 <code>{otp_code}</code>\n"
-                    f"👤 @{msg.from_user.username or '-'} (<code>{uid}</code>)\n"
-                    f"💰 {fmt_usd(user_price)}",
-                    parse_mode="HTML",
-                )
-            except Exception as e:
-                print("report error:", e)
-            return
-        if n["status"] in ("no_stock", "failed", "expired", "cancelled"):
-            store.add_balance(uid, user_price)
-            store.users[uid].pop("active_nid", None)
-            store.users[uid].pop("active_price", None)
-            await loading_msg.edit_text(f"❌ {n['status']} — balance refunded.", reply_markup=None)
-            return
-    await loading_msg.edit_text("⏰ Timed out, please try again later.", reply_markup=None)
+    if isinstance(msg_or_cb, CallbackQuery):
+        await msg_or_cb.message.edit_text(txt, reply_markup=quantity_kb(), parse_mode="HTML")
+    else:
+        await msg_or_cb.answer(txt, reply_markup=quantity_kb(), parse_mode="HTML")
 
 @router.message(F.text == "🛒 Buy")
 async def buy_start_msg(message: Message, store: Store):
-    await process_buy_china(message, message.from_user.id, store)
+    await show_quantity_selector(message, store)
 
 @router.callback_query(F.data == "buy")
 async def buy_start_cb(cb: CallbackQuery, store: Store):
     await cb.answer()
-    await process_buy_china(cb.message, cb.from_user.id, store)
+    await show_quantity_selector(cb, store)
 
-# ---------------- CANCEL NUMBER ----------------
+@router.callback_query(F.data.startswith("qty:"))
+async def qty_selected(cb: CallbackQuery, store: Store):
+    await cb.answer()
+    qty = int(cb.data.split(":")[1])
+    uid = cb.from_user.id
+
+    panels = await numbers_api.get_panels("tg")
+    panel_id = str(panels["panels"][0]["id"])
+    countries = await numbers_api.get_countries(panel_id, "tg")
+    china = next((c for c in countries["countries"] if c["name"].lower() == "china"), None)
+    country_id = str(china["country_id"])
+    prices = await numbers_api.get_prices(panel_id, "tg", country_id)
+    chosen = next((lvl for lvl in prices["prices"] if lvl.get("stock") is None or lvl.get("stock", 0) > 0), None)
+    unit_price = markup_price(chosen["price"])
+    total_cost = round(unit_price * qty, 2)
+
+    if not store.sub_balance(uid, total_cost):
+        return await cb.message.edit_text(
+            f"❌ Insufficient balance. Need {fmt_usd(total_cost)} for {qty} number(s).",
+            reply_markup=main_menu(),
+        )
+
+    loading_msg = await cb.message.edit_text(
+        f"⏳ Buying {qty} China number(s)...\n[░░░░░░░░░░] 0%",
+        reply_markup=number_actions_kb("", ""), # temporary cancel/refresh placeholder not shown until nid
+    )
+    # Note: we hide buttons until we have an id; show cancel/refresh right after first buy
+
+    bought_ids = []
+    first_nid = None
+
+    async with ChatActionSender.typing(bot=cb.bot, chat_id=cb.message.chat.id):
+        for i in range(qty):
+            res = await numbers_api.buy_number(panel_id, "tg", country_id, max_price=unit_price, sub_user=str(uid))
+            if not res.get("ok"):
+                # refund remaining
+                store.add_balance(uid, unit_price * (qty - i))
+                if not bought_ids:
+                    return await loading_msg.edit_text(f"❌ Failed: {res.get('message', 'unknown')}")
+                break
+            nid = res["number"]["id"]
+            bought_ids.append(nid)
+            if first_nid is None:
+                first_nid = nid
+
+    if not bought_ids:
+        return
+
+    # Update loading message with active cancel/refresh for first number
+    for i in range(1, 11):
+        bar = "█" * i + "░" * (10 - i)
+        await loading_msg.edit_text(
+            f"⏳ Searching {len(bought_ids)} number(s)...\n[{bar}] {i*10}%",
+            reply_markup=number_actions_kb("...", first_nid)
+        )
+        await asyncio.sleep(0.4)
+
+    # Poll each number sequentially
+    for nid in bought_ids:
+        for _ in range(30):
+            await asyncio.sleep(4)
+            st = await numbers_api.get_number(nid)
+            if not st.get("ok"):
+                continue
+            n = st["number"]
+            if n["status"] in ("ready", "otp_received"):
+                phone = str(n.get("phone", "")).replace("+", "")
+                otp_list = n.get("otp") or []
+                otp_code = otp_list[0]["code"] if otp_list else None
+
+                if otp_code:
+                    # OTP arrived -> edit message to OTP-only view, remove number
+                    await loading_msg.edit_text(
+                        f"✅ <b>Success!</b>\n"
+                        f"Number : <b>{phone}</b>\n"
+                        f"OTP : <b>{otp_code}</b>",
+                        parse_mode="HTML",
+                        reply_markup=otp_only_kb(otp_code),
+                    )
+                else:
+                    # Ready, no OTP yet -> show number + cancel/refresh
+                    await loading_msg.edit_text(
+                        f"✅ <b>Success!</b>\n"
+                        f"Number : <b>{phone}</b>",
+                        parse_mode="HTML",
+                        reply_markup=number_actions_kb(phone, nid),
+                    )
+                # Report to group
+                try:
+                    await cb.bot.send_message(
+                        REPORT_GROUP_ID,
+                        f"📱 <code>{phone}</code>\n🔑 <code>{otp_code or '—'}</code>\n"
+                        f"👤 @{cb.from_user.username or '-'} (<code>{uid}</code>)\n"
+                        f"💰 {fmt_usd(unit_price)}",
+                        parse_mode="HTML",
+                    )
+                except Exception:
+                    pass
+                break
+            if n["status"] in ("no_stock", "failed", "expired", "cancelled"):
+                store.add_balance(uid, unit_price)
+                await loading_msg.edit_text(f"❌ {nid} {n['status']} — balance refunded.")
+                break
+        await asyncio.sleep(0.5)
+
+# ---------------- COPY / CANCEL / REFRESH ----------------
+
+@router.callback_query(F.data.startswith("copy:"))
+async def copy_value(cb: CallbackQuery):
+    value = cb.data.split(":", 1)[1]
+    await cb.answer(f"📋 Copied: {value}", show_alert=False)
 
 @router.callback_query(F.data.startswith("cancel:"))
 async def cancel_number_cb(cb: CallbackQuery, store: Store):
     nid = cb.data.split(":")[1]
     uid = cb.from_user.id
-
     user_data = store.users.get(uid, {})
     price = user_data.get("active_price", 0.0)
 
     res = await numbers_api.cancel_number(nid)
     if res.get("ok"):
-        # API says refunded, update local balance to stay safe
         refunded = res.get("refunded", price)
-        store.add_balance(uid, refunded)
+        if refunded:
+            store.add_balance(uid, refunded)
         store.users[uid].pop("active_nid", None)
         store.users[uid].pop("active_price", None)
-        await cb.message.edit_text(f"✅ Number cancelled. Refunded: {fmt_usd(refunded)}", reply_markup=None)
+        await cb.message.edit_text(
+            f"✅ Number cancelled.\nRefunded: <b>{fmt_usd(refunded)}</b>",
+            parse_mode="HTML",
+            reply_markup=main_menu(),
+        )
     else:
-        await cb.answer("❌ Cannot cancel (code may have arrived already).", show_alert=True)
-        await cb.message.edit_reply_markup(reply_markup=None)
+        await cb.answer("❌ Cannot cancel (code may already have arrived).", show_alert=True)
+        await cb.message.edit_reply_markup(reply_markup=otp_only_kb("..."))
+
+@router.callback_query(F.data.startswith("refresh:"))
+async def refresh_number_cb(cb: CallbackQuery):
+    nid = cb.data.split(":")[1]
+    await cb.answer("🔄 Refreshing...")
+    st = await numbers_api.get_number(nid)
+    if not st.get("ok"):
+        return await cb.message.edit_text("❌ Number expired or not found.", reply_markup=main_menu())
+    n = st["number"]
+    phone = str(n.get("phone", "")).replace("+", "")
+    otp_list = n.get("otp") or []
+    otp_code = otp_list[0]["code"] if otp_list else None
+
+    if otp_code:
+        await cb.message.edit_text(
+            f"✅ <b>Success!</b>\nNumber : <b>{phone}</b>\nOTP : <b>{otp_code}</b>",
+            parse_mode="HTML",
+            reply_markup=otp_only_kb(otp_code),
+        )
+    elif phone:
+        await cb.message.edit_text(
+            f"✅ <b>Success!</b>\nNumber : <b>{phone}</b>",
+            parse_mode="HTML",
+            reply_markup=number_actions_kb(phone, nid),
+        )
+    else:
+        await cb.answer("⏳ Still searching...", show_alert=True)
 
 # ---------------- DEPOSIT ----------------
 
 @router.message(F.text == "💰 Deposit")
 @router.callback_query(F.data == "deposit")
 async def deposit_start(event, store: Store):
+    txt = f"💰 Choose a deposit method\nMinimum: ${store.settings['min_deposit']:.2f}"
     if isinstance(event, CallbackQuery):
         await event.answer()
-        await event.message.edit_text(
-            f"💰 Choose a deposit method\nMinimum: ${store.settings['min_deposit']:.2f}",
-            reply_markup=deposit_methods(),
-        )
+        await event.message.edit_text(txt, reply_markup=deposit_methods())
     else:
-        await event.answer(
-            f"💰 Choose a deposit method\nMinimum: ${store.settings['min_deposit']:.2f}",
-            reply_markup=deposit_methods(),
-        )
+        await event.answer(txt, reply_markup=deposit_methods())
 
 @router.callback_query(F.data.startswith("dp:"))
 async def deposit_method(cb: CallbackQuery, state: FSMContext, store: Store):
@@ -310,6 +366,7 @@ async def admin_action(cb: CallbackQuery, store: Store):
         return await cb.answer("Already processed.")
     if action == "ok":
         store.add_balance(dep["user_id"], dep["amount"])
+        await store.save_user(dep["user_id"])
         store.set_deposit_status(did, "approved")
         await cb.answer("✅ Approved")
         await cb.message.edit_text(cb.message.text + "\n\n✅ Approved")
