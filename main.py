@@ -12,30 +12,24 @@ from aiogram.utils.chat_action import ChatActionSender
 
 from config import (
     BOT_TOKEN, ADMIN_ID, REPORT_GROUP_ID,
-    BINANCE_ID, BEP20_ADDRESS, DP_FEE, MAINTENANCE_FEE,
+    BINANCE_ID, BEP20_ADDRESS, DP_FEE, MAINTENANCE_FEE, PORT,
 )
 from db import Store
 import numbers_api
-from keyboard import main_menu, deposit_methods, admin_deposit_kb
+from keyboard import main_menu, quick_keyboard, deposit_methods, admin_deposit_kb
 
 router = Router()
-
 
 def markup_price(api_price: float) -> float:
     d = Decimal(str(api_price))
     return float(d.quantize(Decimal("0.01"), rounding=ROUND_CEILING))
 
-
 def fmt_usd(v: float) -> str:
     return f"${v:.2f}"
-
 
 class Deposit(StatesGroup):
     amount = State()
     proof = State()
-
-
-# ---------------- START / MENU ----------------
 
 @router.message(CommandStart())
 async def start(message: Message, store: Store):
@@ -47,45 +41,58 @@ async def start(message: Message, store: Store):
         f"💼 Your balance: <b>{store.get_balance(uid):.2f}$</b>",
         reply_markup=main_menu(), parse_mode="HTML",
     )
+    await message.answer("Quick menu:", reply_markup=quick_keyboard())
 
-
+@router.message(F.text == "💼 Balance")
 @router.callback_query(F.data == "balance")
-async def balance(cb: CallbackQuery, store: Store):
-    await cb.answer()
-    await cb.message.edit_text(
-        f"💼 Balance: <b>{store.get_balance(cb.from_user.id):.2f}$</b>",
-        reply_markup=main_menu(), parse_mode="HTML",
+async def balance(event, store: Store):
+    if isinstance(event, CallbackQuery):
+        await event.answer()
+        uid = event.from_user.id
+        await event.message.edit_text(
+            f"💼 Balance: <b>{store.get_balance(uid):.2f}$</b>",
+            reply_markup=main_menu(), parse_mode="HTML",
+        )
+    else:
+        uid = event.from_user.id
+        await event.answer(f"💼 Balance: <b>{store.get_balance(uid):.2f}$</b>",
+                           parse_mode="HTML", reply_markup=quick_keyboard())
+
+@router.message(F.text == "❓ Help")
+async def help_msg(message: Message):
+    await message.answer(
+        "📖 Help:\n"
+        "• /start — Main menu\n"
+        "• /buy <country_id> — Buy a number\n"
+        "• 💰 Deposit — Add balance\n"
+        "• 💼 Balance — Check balance",
+        reply_markup=quick_keyboard(),
     )
 
-
-@router.callback_query(F.data == "back")
-async def back(cb: CallbackQuery):
-    await cb.answer()
-    await cb.message.edit_text("Menu:", reply_markup=main_menu())
-
-
-# ---------------- BUY ----------------
-
+@router.message(F.text == "🛒 Buy")
 @router.callback_query(F.data == "buy")
-async def buy_start(cb: CallbackQuery, store: Store):
-    await cb.answer()
-    panels = await numbers_api.get_panels("tg")
-    if not panels.get("ok") or not panels.get("panels"):
-        return await cb.message.edit_text("No panels available.", reply_markup=main_menu())
-    p = panels["panels"][0]
-    await cb.message.edit_text(f"Panel: <b>{p['name']}</b>\nLoading countries...", parse_mode="HTML")
-    countries = await numbers_api.get_countries(p["id"], "tg")
-    if not countries.get("ok"):
-        return await cb.message.edit_text("No countries found.")
-    lines = []
-    for c in countries["countries"][:10]:
-        up = markup_price(c["price"])
-        lines.append(f"• {c['flag']} {c['name']} — {fmt_usd(up)}")
-    await cb.message.edit_text(
-        "🌍 Countries & Prices:\n" + "\n".join(lines) + "\n\n(Demo: use /buy 6 to purchase first country)",
-        parse_mode="HTML",
-    )
-
+async def buy_start(event, store: Store):
+    if isinstance(event, CallbackQuery):
+        await event.answer()
+        cb = event
+        panels = await numbers_api.get_panels("tg")
+        if not panels.get("ok") or not panels.get("panels"):
+            return await cb.message.edit_text("No panels available.", reply_markup=main_menu())
+        p = panels["panels"][0]
+        await cb.message.edit_text(f"Panel: <b>{p['name']}</b>\nLoading countries...", parse_mode="HTML")
+        countries = await numbers_api.get_countries(p["id"], "tg")
+        if not countries.get("ok"):
+            return await cb.message.edit_text("No countries found.")
+        lines = []
+        for c in countries["countries"][:10]:
+            up = markup_price(c["price"])
+            lines.append(f"• {c['flag']} {c['name']} — {fmt_usd(up)}")
+        await cb.message.edit_text(
+            "🌍 Countries & Prices:\n" + "\n".join(lines) + "\n\n(Demo: use /buy 6 to purchase first country)",
+            parse_mode="HTML",
+        )
+    else:
+        await event.answer("Use /buy <country_id> or tap Buy Number", reply_markup=quick_keyboard())
 
 @router.message(F.text.startswith("/buy"))
 async def buy_country(message: Message, store: Store):
@@ -108,13 +115,22 @@ async def buy_country(message: Message, store: Store):
             f"❌ Insufficient balance. Required: {fmt_usd(user_price)}",
             reply_markup=main_menu(),
         )
+
+    # Loading bar with typing status
+    loading_msg = await message.answer("⏳ Loading: [----------] 0%")
     async with ChatActionSender.typing(bot=message.bot, chat_id=message.chat.id):
         res = await numbers_api.buy_number(panel, "tg", country_id, max_price=user_price, sub_user=str(uid))
+
     if not res.get("ok"):
         store.add_balance(uid, user_price)
-        return await message.answer(f"❌ Failed: {res.get('message', 'unknown')}")
+        await loading_msg.edit_text(f"❌ Failed: {res.get('message', 'unknown')}")
+        return
+
     nid = res["number"]["id"]
-    await message.answer(f"⏳ Searching for a number (ID: <code>{nid}</code>)...", parse_mode="HTML")
+    for i in range(1, 11):
+        bar = "█" * i + "░" * (10 - i)
+        await loading_msg.edit_text(f"⏳ Searching: [{bar}] {i*10}%")
+        await asyncio.sleep(0.5)
 
     for _ in range(30):
         await asyncio.sleep(5)
@@ -126,10 +142,11 @@ async def buy_country(message: Message, store: Store):
             phone = n.get("phone", "")
             otp = n.get("otp") or []
             otp_code = otp[0]["code"] if otp else "—"
-            await message.answer(
+            await loading_msg.edit_text(
                 f"✅ <b>Success!</b>\n📱 Number: <code>{phone}</code>\n🔑 OTP: <code>{otp_code}</code>",
-                parse_mode="HTML", reply_markup=main_menu(),
+                parse_mode="HTML",
             )
+            await message.answer("Choose next action:", reply_markup=main_menu())
             try:
                 await message.bot.send_message(
                     REPORT_GROUP_ID,
@@ -143,21 +160,24 @@ async def buy_country(message: Message, store: Store):
             return
         if n["status"] in ("no_stock", "failed", "expired", "cancelled"):
             store.add_balance(uid, user_price)
-            await message.answer(f"❌ {n['status']} — balance refunded.")
+            await loading_msg.edit_text(f"❌ {n['status']} — balance refunded.")
             return
-    await message.answer("⏰ Timed out, please try again later.")
+    await loading_msg.edit_text("⏰ Timed out, please try again later.")
 
-
-# ---------------- DEPOSIT ----------------
-
+@router.message(F.text == "💰 Deposit")
 @router.callback_query(F.data == "deposit")
-async def deposit_start(cb: CallbackQuery, store: Store):
-    await cb.answer()
-    await cb.message.edit_text(
-        f"💰 Choose a deposit method\nMinimum: ${store.settings['min_deposit']:.2f}",
-        reply_markup=deposit_methods(),
-    )
-
+async def deposit_start(event, store: Store):
+    if isinstance(event, CallbackQuery):
+        await event.answer()
+        await event.message.edit_text(
+            f"💰 Choose a deposit method\nMinimum: ${store.settings['min_deposit']:.2f}",
+            reply_markup=deposit_methods(),
+        )
+    else:
+        await event.answer(
+            f"💰 Choose a deposit method\nMinimum: ${store.settings['min_deposit']:.2f}",
+            reply_markup=deposit_methods(),
+        )
 
 @router.callback_query(F.data.startswith("dp:"))
 async def deposit_method(cb: CallbackQuery, state: FSMContext, store: Store):
@@ -168,7 +188,6 @@ async def deposit_method(cb: CallbackQuery, state: FSMContext, store: Store):
         f"Method: <b>{method}</b>\nEnter amount (minimum ${store.settings['min_deposit']:.2f}):",
         parse_mode="HTML",
     )
-
 
 @router.message(Deposit.amount)
 async def deposit_amount(message: Message, state: FSMContext, store: Store):
@@ -195,7 +214,6 @@ async def deposit_amount(message: Message, state: FSMContext, store: Store):
         parse_mode="HTML",
     )
 
-
 @router.message(Deposit.proof)
 async def deposit_proof(message: Message, state: FSMContext, store: Store):
     data = await state.get_data()
@@ -219,8 +237,10 @@ async def deposit_proof(message: Message, state: FSMContext, store: Store):
     except Exception as e:
         print("admin notify error:", e)
 
-
-# ---------------- ADMIN ----------------
+@router.callback_query(F.data == "back")
+async def back(cb: CallbackQuery):
+    await cb.answer()
+    await cb.message.edit_text("Menu:", reply_markup=main_menu())
 
 @router.callback_query(F.data.startswith("adm:"))
 async def admin_action(cb: CallbackQuery, store: Store):
@@ -248,7 +268,6 @@ async def admin_action(cb: CallbackQuery, store: Store):
         await cb.answer("❌ Rejected")
         await cb.message.edit_text(cb.message.text + "\n\n❌ Rejected")
 
-
 @router.message(Command("setmin"))
 async def set_min(message: Message, store: Store):
     if message.from_user.id != ADMIN_ID:
@@ -260,8 +279,18 @@ async def set_min(message: Message, store: Store):
     except Exception:
         await message.answer("Usage: /setmin 3")
 
-
-# ---------------- MAIN ----------------
+# ---------------- DUMMY HTTP SERVER FOR RENDER PORT ----------------
+async def start_dummy_server():
+    from aiohttp import web
+    async def health(request):
+        return web.Response(text="Bot is running")
+    app = web.Application()
+    app.router.add_get("/", health)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "0.0.0.0", PORT)
+    await site.start()
+    print(f"Dummy server started on port {PORT}")
 
 async def main():
     bot = Bot(token=BOT_TOKEN, default=DefaultBotProperties(parse_mode="HTML"))
@@ -270,8 +299,10 @@ async def main():
     await store.load()
     dp["store"] = store
     dp.include_router(router)
-    await dp.start_polling(bot)
 
+    await start_dummy_server()
+    print("Bot is starting...")
+    await dp.start_polling(bot)
 
 if __name__ == "__main__":
     asyncio.run(main())
