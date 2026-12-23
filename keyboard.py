@@ -7,21 +7,27 @@ from ui import EMOJI_IDS
 
 ICON = EMOJI_IDS
 
-def _inline(text: str, icon: str, style: str = "primary", **kw):
-    d = {"text": text, "icon_custom_emoji_id": ICON[icon], "style": style}
+
+def _btn_dict(text: str, icon: str | None = None, style: str | None = None, **kw) -> dict:
+    d = {"text": text}
     d.update(kw)
+    if icon:
+        d["icon_custom_emoji_id"] = ICON.get(icon)
+    if style:
+        d["style"] = style
     return d
+
 
 def main_menu() -> InlineKeyboardMarkup:
     b = InlineKeyboardBuilder()
-    b.button(**_inline("Buy Number", "box", "success", callback_data="buy"))
-    b.button(**_inline("Deposit", "card", "primary", callback_data="deposit"))
-    b.button(**_inline("Balance", "chart", "primary", callback_data="balance"))
+    b.button(**_btn_dict("Buy Number", "box", "success", callback_data="buy"))
+    b.button(**_btn_dict("Deposit", "card", "primary", callback_data="deposit"))
+    b.button(**_btn_dict("Balance", "chart", "primary", callback_data="balance"))
     b.adjust(1, 2)
     return b.as_markup()
 
+
 def quick_keyboard() -> ReplyKeyboardMarkup:
-    # KeyboardButton-এ style/icon_custom_emoji_id সাপোর্ট করে না, তাই শুধু text
     return ReplyKeyboardMarkup(
         keyboard=[
             [KeyboardButton(text="Buy Number"), KeyboardButton(text="Deposit")],
@@ -31,6 +37,7 @@ def quick_keyboard() -> ReplyKeyboardMarkup:
         one_time_keyboard=False,
         is_persistent=True,
     )
+
 
 def admin_reply_keyboard() -> ReplyKeyboardMarkup:
     return ReplyKeyboardMarkup(
@@ -45,63 +52,84 @@ def admin_reply_keyboard() -> ReplyKeyboardMarkup:
         is_persistent=True,
     )
 
+
 def quantity_kb() -> InlineKeyboardMarkup:
     b = InlineKeyboardBuilder()
     for q in ("1", "2", "3", "5", "10"):
-        b.button(**_inline(q, "box", "primary", callback_data=f"qty:{q}"))
-    b.button(**_inline("Back", "back", "danger", callback_data="back"))
+        b.button(**_btn_dict(q, "box", "primary", callback_data=f"qty:{q}"))
+    b.button(**_btn_dict("Back", "back", "danger", callback_data="back"))
     b.adjust(3, 2, 1)
     return b.as_markup()
 
+
 def number_actions_kb(phone_digits: str, nid: str) -> InlineKeyboardMarkup:
     b = InlineKeyboardBuilder()
-    b.button(
-        text=phone_digits,
-        copy_text={"text": phone_digits},
-        style="success",
-        icon_custom_emoji_id=ICON["key"],
-    )
-    b.button(**_inline("Refresh", "refresh", "primary",
-                       callback_data=f"refresh:{nid}"))
-    b.button(**_inline("Cancel", "cross", "danger",
-                       callback_data=f"cancel:{nid}"))
+    try:
+        b.button(
+            text=phone_digits,
+            copy_text={"text": phone_digits},
+            style="success",
+            icon_custom_emoji_id=ICON.get("key"),
+        )
+    except Exception:
+        try:
+            b.button(
+                text=phone_digits,
+                callback_data=f"copy:{phone_digits}",
+                style="success",
+                icon_custom_emoji_id=ICON.get("key"),
+            )
+        except Exception:
+            b.button(text=phone_digits, callback_data=f"copy:{phone_digits}")
+
+    b.button(**_btn_dict("Refresh", "refresh", "primary", callback_data=f"refresh:{nid}"))
+    b.button(**_btn_dict("Cancel", "cross", "danger", callback_data=f"cancel:{nid}"))
     b.adjust(1, 2)
     return b.as_markup()
 
+
 def otp_only_kb(otp_code: str) -> InlineKeyboardMarkup:
     b = InlineKeyboardBuilder()
-    b.button(
-        text=otp_code,
-        copy_text={"text": otp_code},
-        style="success",
-        icon_custom_emoji_id=ICON["key"],
-    )
+    try:
+        b.button(
+            text=otp_code,
+            copy_text={"text": otp_code},
+            style="success",
+            icon_custom_emoji_id=ICON.get("key"),
+        )
+    except Exception:
+        try:
+            b.button(
+                text=otp_code,
+                callback_data=f"copy:{otp_code}",
+                style="success",
+                icon_custom_emoji_id=ICON.get("key"),
+            )
+        except Exception:
+            b.button(text=otp_code, callback_data=f"copy:{otp_code}")
     b.adjust(1)
     return b.as_markup()
+
 
 def loading_cancel_kb(nid: str) -> InlineKeyboardMarkup:
     b = InlineKeyboardBuilder()
-    b.button(**_inline("Cancel", "cross", "danger",
-                       callback_data=f"cancel:{nid}"))
+    b.button(**_btn_dict("Cancel", "cross", "danger", callback_data=f"cancel:{nid}"))
     b.adjust(1)
     return b.as_markup()
 
+
 def deposit_methods() -> InlineKeyboardMarkup:
     b = InlineKeyboardBuilder()
-    b.button(**_inline("Binance", "binance", "success",
-                       callback_data="dp:binance"))
-    b.button(**_inline("BEP-20 (USDT)", "bep20", "primary",
-                       callback_data="dp:bep20"))
-    b.button(**_inline("Back", "back", "danger",
-                       callback_data="back"))
+    b.button(**_btn_dict("Binance", "binance", "success", callback_data="dp:binance"))
+    b.button(**_btn_dict("BEP-20 (USDT)", "bep20", "primary", callback_data="dp:bep20"))
+    b.button(**_btn_dict("Back", "back", "danger", callback_data="back"))
     b.adjust(2, 1)
     return b.as_markup()
 
+
 def admin_deposit_kb(did: int) -> InlineKeyboardMarkup:
     b = InlineKeyboardBuilder()
-    b.button(**_inline("Approve", "tick", "success",
-                       callback_data=f"adm:ok:{did}"))
-    b.button(**_inline("Reject", "cross", "danger",
-                       callback_data=f"adm:no:{did}"))
+    b.button(**_btn_dict("Approve", "tick", "success", callback_data=f"adm:ok:{did}"))
+    b.button(**_btn_dict("Reject", "cross", "danger", callback_data=f"adm:no:{did}"))
     b.adjust(2)
     return b.as_markup()
