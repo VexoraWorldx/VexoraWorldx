@@ -82,9 +82,15 @@ def quantity_kb() -> InlineKeyboardMarkup:
 
 def number_actions_kb(phone_digits: str, nid: str) -> InlineKeyboardMarkup:
     b = InlineKeyboardBuilder()
-    # নাম্বার বাটন: ট্যাপে শুধু copy টোস্ট আসবে
-    b.button(**_inline(phone_digits, "key", "success",
-                       callback_data=f"copy:{phone_digits}"))
+    # ট্যাপ করলেই সরাসরি কপি (copy_text)
+    b.button(
+        InlineKeyboardButton(
+            text=phone_digits,
+            copy_text={"text": phone_digits},
+            style="success",
+            icon_custom_emoji_id=ICON["key"],
+        )
+    )
     b.button(**_inline("Refresh", "refresh", "primary",
                        callback_data=f"refresh:{nid}"))
     b.button(**_inline("Cancel", "cross", "danger",
@@ -94,8 +100,14 @@ def number_actions_kb(phone_digits: str, nid: str) -> InlineKeyboardMarkup:
 
 def otp_only_kb(otp_code: str) -> InlineKeyboardMarkup:
     b = InlineKeyboardBuilder()
-    b.button(**_inline(otp_code, "key", "success",
-                       callback_data=f"copy:{otp_code}"))
+    b.button(
+        InlineKeyboardButton(
+            text=otp_code,
+            copy_text={"text": otp_code},
+            style="success",
+            icon_custom_emoji_id=ICON["key"],
+        )
+    )
     b.adjust(1)
     return b.as_markup()
 
