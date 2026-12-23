@@ -41,7 +41,7 @@ class Deposit(StatesGroup):
     amount = State()
     proof = State()
 
-# ---------------- START (PERMANENT KEYBOARD FIX) ----------------
+# ---------------- START ----------------
 
 @router.message(CommandStart())
 async def start(message: Message, store: Store):
@@ -49,24 +49,55 @@ async def start(message: Message, store: Store):
     store.users.setdefault(uid, {"balance": 0.0, "username": message.from_user.username or ""})
     await store.save_user(uid)
 
-    # Purano keyboard clean kora
+    # Purano ReplyKeyboard clear kore notun colorful keyboard bosano
     try:
-        rm = await message.answer("Loading menu...", reply_markup=ReplyKeyboardRemove())
+        rm = await message.answer(".", reply_markup=ReplyKeyboardRemove())
         await rm.delete()
     except Exception:
         pass
 
-    # Welcome message
     await message.answer(
         welcome_text(message.from_user.first_name, store.get_balance(uid)),
         parse_mode="HTML",
     )
+    await message.answer("Menu:", reply_markup=quick_keyboard())
 
-    # Permanent Reply Keyboard set kora (visible text so Telegram shows it reliably)
-    await message.answer("Menu ready:", reply_markup=quick_keyboard())
+# ---------------- REPLY KEYBOARD BUTTONS ----------------
 
-@router.message(F.text.in_({"Balance", "📊 Balance"}))
+@router.message(F.text == "Buy Number")
+async def buy_start_msg(message: Message, store: Store):
+    await show_quantity_selector(message, store)
+
+@router.message(F.text == "Deposit")
+async def deposit_start_msg(message: Message, store: Store):
+    await deposit_start(message, store)
+
+@router.message(F.text == "Balance")
+async def balance_msg(message: Message, store: Store):
+    await balance(message, store)
+
+@router.message(F.text == "Profile")
+async def profile_msg(message: Message, store: Store):
+    uid = message.from_user.id
+    bal = store.get_balance(uid)
+    await message.answer(
+        f"{EMOJI_COIN} <b>Profile</b>\n"
+        f"User ID: <code>{uid}</code>\n"
+        f"Balance: <b>{bal:.2f}$</b>",
+        parse_mode="HTML",
+    )
+
+# ---------------- BALANCE / PROFILE (INLINE) ----------------
+
 @router.callback_query(F.data == "balance")
+async def balance_cb(cb: CallbackQuery, store: Store):
+    await cb.answer()
+    uid = cb.from_user.id
+    await cb.message.edit_text(
+        f"{EMOJI_COIN} Balance: <b>{store.get_balance(uid):.2f}$</b>",
+        parse_mode="HTML", reply_markup=None,
+    )
+
 async def balance(event, store: Store):
     uid = event.from_user.id
     txt = f"{EMOJI_COIN} Balance: <b>{store.get_balance(uid):.2f}$</b>"
@@ -76,7 +107,7 @@ async def balance(event, store: Store):
     else:
         await event.answer(txt, parse_mode="HTML")
 
-# ---------------- BUY ----------------
+# ---------------- BUY FLOW ----------------
 
 async def show_quantity_selector(msg_or_cb, store: Store):
     panels = await numbers_api.get_panels("tg")
@@ -106,10 +137,6 @@ async def show_quantity_selector(msg_or_cb, store: Store):
         await msg_or_cb.message.edit_text(txt, reply_markup=quantity_kb(), parse_mode="HTML")
     else:
         await msg_or_cb.answer(txt, reply_markup=quantity_kb(), parse_mode="HTML")
-
-@router.message(F.text.in_({"Buy", "🛒 Buy"}))
-async def buy_start_msg(message: Message, store: Store):
-    await show_quantity_selector(message, store)
 
 @router.callback_query(F.data == "buy")
 async def buy_start_cb(cb: CallbackQuery, store: Store):
@@ -272,8 +299,6 @@ async def refresh_number_cb(cb: CallbackQuery):
 
 # ---------------- DEPOSIT ----------------
 
-@router.message(F.text.in_({"Deposit", "💰 Deposit"}))
-@router.callback_query(F.data == "deposit")
 async def deposit_start(event, store: Store):
     txt = deposit_methods_text(store.settings["min_deposit"])
     if isinstance(event, CallbackQuery):
@@ -281,6 +306,11 @@ async def deposit_start(event, store: Store):
         await event.message.edit_text(txt, reply_markup=deposit_methods(), parse_mode="HTML")
     else:
         await event.answer(txt, reply_markup=deposit_methods(), parse_mode="HTML")
+
+@router.callback_query(F.data == "deposit")
+async def deposit_cb(cb: CallbackQuery, store: Store):
+    await cb.answer()
+    await deposit_start(cb, store)
 
 @router.callback_query(F.data.startswith("dp:"))
 async def deposit_method(cb: CallbackQuery, state: FSMContext, store: Store):
