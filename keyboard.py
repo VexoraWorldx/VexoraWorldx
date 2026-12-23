@@ -51,7 +51,8 @@ def quantity_kb() -> InlineKeyboardMarkup:
 
 def number_actions_kb(phone_digits: str, nid: str) -> InlineKeyboardMarkup:
     b = InlineKeyboardBuilder()
-    b.button(**_inline(phone_digits, "key", "primary", callback_data=f"copy:{phone_digits}"))
+    # Phone number button: GREEN (success) as requested
+    b.button(**_inline(phone_digits, "key", "success", callback_data=f"copy:{phone_digits}"))
     b.button(**_inline("Refresh", "refresh", "primary", callback_data=f"refresh:{nid}"))
     b.button(**_inline("Cancel", "cross", "danger", callback_data=f"cancel:{nid}"))
     b.adjust(1, 2)
@@ -59,7 +60,8 @@ def number_actions_kb(phone_digits: str, nid: str) -> InlineKeyboardMarkup:
 
 def otp_only_kb(otp_code: str) -> InlineKeyboardMarkup:
     b = InlineKeyboardBuilder()
-    b.button(**_inline(otp_code, "key", "primary", callback_data=f"copy:{otp_code}"))
+    # OTP button: GREEN (success)
+    b.button(**_inline(otp_code, "key", "success", callback_data=f"copy:{otp_code}"))
     b.adjust(1)
     return b.as_markup()
 
@@ -71,8 +73,8 @@ def loading_cancel_kb(nid: str) -> InlineKeyboardMarkup:
 
 def deposit_methods() -> InlineKeyboardMarkup:
     b = InlineKeyboardBuilder()
-    b.button(**_inline("Binance", "energy", "success", callback_data="dp:binance"))
-    b.button(**_inline("BEP20 (USDT)", "card", "primary", callback_data="dp:bep20"))
+    b.button(**_inline("Binance", "binance", "success", callback_data="dp:binance"))
+    b.button(**_inline("BEP-20 (USDT)", "bep20", "primary", callback_data="dp:bep20"))
     b.button(**_inline("Back", "back", "danger", callback_data="back"))
     b.adjust(2, 1)
     return b.as_markup()
