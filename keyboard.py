@@ -21,12 +21,33 @@ def main_menu() -> InlineKeyboardMarkup:
     return b.as_markup()
 
 def quick_keyboard() -> ReplyKeyboardMarkup:
-    # ReplyKeyboard-এ style/icon_custom_emoji_id সাপোর্ট করে না,
-    # তাই বাটনের টেক্সটেই ইমোজি দেওয়া হলো যাতে দেখতে সুন্দর লাগে।
+    # ReplyKeyboard-এ এখন style ও icon_custom_emoji_id সাপোর্ট করে
     return ReplyKeyboardMarkup(
         keyboard=[
-            [KeyboardButton(text="🛒 Buy"), KeyboardButton(text="💰 Deposit")],
-            [KeyboardButton(text="📊 Balance")],
+            [
+                KeyboardButton(
+                    text="Buy Number",
+                    style="success",
+                    icon_custom_emoji_id=ICON["box"],
+                ),
+                KeyboardButton(
+                    text="Deposit",
+                    style="primary",
+                    icon_custom_emoji_id=ICON["coin"],
+                ),
+            ],
+            [
+                KeyboardButton(
+                    text="Balance",
+                    style="success",
+                    icon_custom_emoji_id=ICON["chart"],
+                ),
+                KeyboardButton(
+                    text="Profile",
+                    style="primary",
+                    icon_custom_emoji_id=ICON["user"],
+                ),
+            ],
         ],
         resize_keyboard=True,
         one_time_keyboard=False,
