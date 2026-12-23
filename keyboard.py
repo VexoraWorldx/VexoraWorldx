@@ -7,11 +7,9 @@ try:
     from telegram_premium_emojis import CommonIcons
     EMOJI_BUY = CommonIcons.UPLOAD
     EMOJI_DP = CommonIcons.WALLET
-    EMOJI_BOX = CommonIcons.PACKAGE
 except Exception:
     EMOJI_BUY = None
     EMOJI_DP = None
-    EMOJI_BOX = None
 
 def main_menu():
     return InlineKeyboardMarkup(inline_keyboard=[
@@ -23,7 +21,6 @@ def main_menu():
     ])
 
 def quick_keyboard():
-    # ReplyKeyboard তে style কাজ করে না, তাই ইমোজি দিয়ে কালারফুল করা হয়েছে
     return ReplyKeyboardMarkup(
         keyboard=[
             [KeyboardButton(text="🛒 Buy"), KeyboardButton(text="💰 Deposit")],
@@ -46,7 +43,7 @@ def quantity_kb():
 
 def number_actions_kb(phone_digits: str, nid: str):
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text=f"📱 {phone_digits} — Tap to copy",
+        [InlineKeyboardButton(text=f"📱 {phone_digits}",
                               callback_data=f"copy:{phone_digits}", style="primary")],
         [InlineKeyboardButton(text="🔄 Refresh", callback_data=f"refresh:{nid}", style="primary"),
          InlineKeyboardButton(text="❌ Cancel", callback_data=f"cancel:{nid}", style="danger")],
@@ -54,7 +51,7 @@ def number_actions_kb(phone_digits: str, nid: str):
 
 def otp_only_kb(otp_code: str):
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text=f"🔑 {otp_code} — Tap to copy",
+        [InlineKeyboardButton(text=f"🔑 {otp_code}",
                               callback_data=f"copy:{otp_code}", style="primary")],
     ])
 
