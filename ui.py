@@ -1,4 +1,6 @@
-"""UI helpers and animated premium emoji IDs for the numbers bot."""
+"""UI helpers and animated premium emoji IDs for the numbers bot.
+<tg-emoji> works ONLY in message text, never in buttons.
+"""
 
 EMOJI_IDS = {
     "user": "5373012449597335010",
@@ -82,10 +84,10 @@ def progress_bar(done: int, total: int, width: int = 10) -> str:
     return "█" * filled + "░" * (width - filled)
 
 def number_text(phone: str) -> str:
-    return f"Number : <b>{phone}</b>"
+    return f"{EMOJI_CARD} Number : <b>{phone}</b>"
 
 def otp_text(code: str) -> str:
-    return f"OTP : <b>{code}</b>"
+    return f"{EMOJI_KEY} OTP : <b>{code}</b>"
 
 def cancelled_text(refund: float) -> str:
     return f"{EMOJI_TICK} <b>Number cancelled.</b>\n{EMOJI_COIN} Refunded: <b>{refund:.2f}$</b>"
