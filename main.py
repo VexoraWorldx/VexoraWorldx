@@ -41,7 +41,7 @@ class Deposit(StatesGroup):
     amount = State()
     proof = State()
 
-# ---------------- START ----------------
+# ---------------- START (PERMANENT KEYBOARD FIX) ----------------
 
 @router.message(CommandStart())
 async def start(message: Message, store: Store):
@@ -49,18 +49,21 @@ async def start(message: Message, store: Store):
     store.users.setdefault(uid, {"balance": 0.0, "username": message.from_user.username or ""})
     await store.save_user(uid)
 
-    # পুরনো ReplyKeyboard থাকলে সরিয়ে ফেলা এবং নতুন ক্লিন কিপ্যাড সেট করা
+    # Purano keyboard clean kora
     try:
-        rm = await message.answer(".", reply_markup=ReplyKeyboardRemove())
+        rm = await message.answer("Loading menu...", reply_markup=ReplyKeyboardRemove())
         await rm.delete()
     except Exception:
         pass
 
+    # Welcome message
     await message.answer(
         welcome_text(message.from_user.first_name, store.get_balance(uid)),
         parse_mode="HTML",
     )
-    await message.answer("\u200b", reply_markup=quick_keyboard())
+
+    # Permanent Reply Keyboard set kora (visible text so Telegram shows it reliably)
+    await message.answer("Menu ready:", reply_markup=quick_keyboard())
 
 @router.message(F.text.in_({"Balance", "📊 Balance"}))
 @router.callback_query(F.data == "balance")
