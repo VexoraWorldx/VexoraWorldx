@@ -225,13 +225,17 @@ async def poll_single_number(bot, chat_message, uid, nid, idx, total, unit_price
         st = await numbers_api.get_number(nid)
         if not st.get("ok"):
             continue
-        n = st["number"]
-        status = n["status"]
+        n = st.get("number") or {}
+        status = (n.get("status") or "").lower()
+        phone = str(n.get("phone") or "").replace("+", "")
+        otp_list = n.get("otp") or []
+        otp_code = otp_list[0].get("code") if otp_list else None
 
-        if status in ("ready", "otp_received"):
-            phone = str(n.get("phone", "")).replace("+", "")
-            otp_list = n.get("otp") or []
-            otp_code = otp_list[0]["code"] if otp_list else None
+        # If phone is present or status ready/otp_received -> show it
+        if phone or status in ("ready", "otp_received"):
+            if not phone:
+                # status ready but phone not yet present — keep waiting
+                continue
 
             if otp_code:
                 await num_msg.edit_text(
@@ -256,7 +260,8 @@ async def poll_single_number(bot, chat_message, uid, nid, idx, total, unit_price
                     reply_markup=number_actions_kb(phone, nid),
                 )
                 return
-        elif status in ("no_stock", "failed", "expired", "cancelled"):
+
+        if status in ("no_stock", "failed", "expired", "cancelled"):
             await store.add_balance(uid, unit_price)
             await num_msg.edit_text(
                 f"{EMOJI_CROSS} {status} - refunded {fmt_usd(unit_price)}.",
@@ -264,7 +269,12 @@ async def poll_single_number(bot, chat_message, uid, nid, idx, total, unit_price
             )
             return
 
-    await num_msg.edit_text(f"{EMOJI_CROSS} Timed out.", reply_markup=None, parse_mode="HTML")
+    # Timed out — refund
+    await store.add_balance(uid, unit_price)
+    await num_msg.edit_text(
+        f"{EMOJI_CROSS} Timed out — refunded {fmt_usd(unit_price)}.",
+        reply_markup=None, parse_mode="HTML",
+    )
 
 # ---------------- CANCEL / REFRESH ----------------
 
@@ -295,10 +305,10 @@ async def refresh_number_cb(cb: CallbackQuery):
             f"{EMOJI_CROSS} Expired or not found.",
             reply_markup=None, parse_mode="HTML",
         )
-    n = st["number"]
-    phone = str(n.get("phone", "")).replace("+", "")
+    n = st.get("number") or {}
+    phone = str(n.get("phone") or "").replace("+", "")
     otp_list = n.get("otp") or []
-    otp_code = otp_list[0]["code"] if otp_list else None
+    otp_code = otp_list[0].get("code") if otp_list else None
 
     if otp_code:
         await cb.message.edit_text(
