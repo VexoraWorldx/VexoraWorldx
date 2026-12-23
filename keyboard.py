@@ -15,38 +15,25 @@ def _inline(text: str, icon: str, style: str = "primary", **kw):
 def main_menu() -> InlineKeyboardMarkup:
     b = InlineKeyboardBuilder()
     b.button(**_inline("Buy Number", "box", "success", callback_data="buy"))
-    b.button(**_inline("Deposit", "coin", "primary", callback_data="deposit"))
+    b.button(**_inline("Deposit", "card", "primary", callback_data="deposit"))
     b.button(**_inline("Balance", "chart", "primary", callback_data="balance"))
     b.adjust(1, 2)
     return b.as_markup()
 
 def quick_keyboard() -> ReplyKeyboardMarkup:
-    # ReplyKeyboard-এ এখন style ও icon_custom_emoji_id সাপোর্ট করে
     return ReplyKeyboardMarkup(
         keyboard=[
             [
-                KeyboardButton(
-                    text="Buy Number",
-                    style="success",
-                    icon_custom_emoji_id=ICON["box"],
-                ),
-                KeyboardButton(
-                    text="Deposit",
-                    style="primary",
-                    icon_custom_emoji_id=ICON["coin"],
-                ),
+                KeyboardButton(text="Buy Number", style="success",
+                               icon_custom_emoji_id=ICON["box"]),
+                KeyboardButton(text="Deposit", style="primary",
+                               icon_custom_emoji_id=ICON["card"]),
             ],
             [
-                KeyboardButton(
-                    text="Balance",
-                    style="success",
-                    icon_custom_emoji_id=ICON["chart"],
-                ),
-                KeyboardButton(
-                    text="Profile",
-                    style="primary",
-                    icon_custom_emoji_id=ICON["user"],
-                ),
+                KeyboardButton(text="Balance", style="success",
+                               icon_custom_emoji_id=ICON["chart"]),
+                KeyboardButton(text="Profile", style="primary",
+                               icon_custom_emoji_id=ICON["user"]),
             ],
         ],
         resize_keyboard=True,
@@ -84,7 +71,7 @@ def loading_cancel_kb(nid: str) -> InlineKeyboardMarkup:
 
 def deposit_methods() -> InlineKeyboardMarkup:
     b = InlineKeyboardBuilder()
-    b.button(**_inline("Binance", "card", "primary", callback_data="dp:binance"))
+    b.button(**_inline("Binance", "energy", "success", callback_data="dp:binance"))
     b.button(**_inline("BEP20 (USDT)", "card", "primary", callback_data="dp:bep20"))
     b.button(**_inline("Back", "back", "danger", callback_data="back"))
     b.adjust(2, 1)
