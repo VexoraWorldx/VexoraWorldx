@@ -21,20 +21,11 @@ def main_menu() -> InlineKeyboardMarkup:
     return b.as_markup()
 
 def quick_keyboard() -> ReplyKeyboardMarkup:
+    # KeyboardButton-এ style/icon_custom_emoji_id সাপোর্ট করে না, তাই শুধু text
     return ReplyKeyboardMarkup(
         keyboard=[
-            [
-                KeyboardButton(text="Buy Number", style="success",
-                               icon_custom_emoji_id=ICON["box"]),
-                KeyboardButton(text="Deposit", style="primary",
-                               icon_custom_emoji_id=ICON["card"]),
-            ],
-            [
-                KeyboardButton(text="Balance", style="success",
-                               icon_custom_emoji_id=ICON["chart"]),
-                KeyboardButton(text="Profile", style="primary",
-                               icon_custom_emoji_id=ICON["user"]),
-            ],
+            [KeyboardButton(text="Buy Number"), KeyboardButton(text="Deposit")],
+            [KeyboardButton(text="Balance"), KeyboardButton(text="Profile")],
         ],
         resize_keyboard=True,
         one_time_keyboard=False,
@@ -44,28 +35,10 @@ def quick_keyboard() -> ReplyKeyboardMarkup:
 def admin_reply_keyboard() -> ReplyKeyboardMarkup:
     return ReplyKeyboardMarkup(
         keyboard=[
-            [
-                KeyboardButton(text="Add Balance", style="success",
-                               icon_custom_emoji_id=ICON["tick"]),
-                KeyboardButton(text="Deduct Balance", style="danger",
-                               icon_custom_emoji_id=ICON["cross"]),
-            ],
-            [
-                KeyboardButton(text="Pending Deposits", style="primary",
-                               icon_custom_emoji_id=ICON["card"]),
-                KeyboardButton(text="Stats", style="primary",
-                               icon_custom_emoji_id=ICON["chart"]),
-            ],
-            [
-                KeyboardButton(text="Broadcast", style="primary",
-                               icon_custom_emoji_id=ICON["plane"]),
-                KeyboardButton(text="User Lookup", style="primary",
-                               icon_custom_emoji_id=ICON["user"]),
-            ],
-            [
-                KeyboardButton(text="Back", style="danger",
-                               icon_custom_emoji_id=ICON["back"]),
-            ],
+            [KeyboardButton(text="Add Balance"), KeyboardButton(text="Deduct Balance")],
+            [KeyboardButton(text="Pending Deposits"), KeyboardButton(text="Stats")],
+            [KeyboardButton(text="Broadcast"), KeyboardButton(text="User Lookup")],
+            [KeyboardButton(text="Back")],
         ],
         resize_keyboard=True,
         one_time_keyboard=False,
@@ -82,14 +55,11 @@ def quantity_kb() -> InlineKeyboardMarkup:
 
 def number_actions_kb(phone_digits: str, nid: str) -> InlineKeyboardMarkup:
     b = InlineKeyboardBuilder()
-    # ট্যাপ করলেই সরাসরি কপি (copy_text)
     b.button(
-        InlineKeyboardButton(
-            text=phone_digits,
-            copy_text={"text": phone_digits},
-            style="success",
-            icon_custom_emoji_id=ICON["key"],
-        )
+        text=phone_digits,
+        copy_text={"text": phone_digits},
+        style="success",
+        icon_custom_emoji_id=ICON["key"],
     )
     b.button(**_inline("Refresh", "refresh", "primary",
                        callback_data=f"refresh:{nid}"))
@@ -101,12 +71,10 @@ def number_actions_kb(phone_digits: str, nid: str) -> InlineKeyboardMarkup:
 def otp_only_kb(otp_code: str) -> InlineKeyboardMarkup:
     b = InlineKeyboardBuilder()
     b.button(
-        InlineKeyboardButton(
-            text=otp_code,
-            copy_text={"text": otp_code},
-            style="success",
-            icon_custom_emoji_id=ICON["key"],
-        )
+        text=otp_code,
+        copy_text={"text": otp_code},
+        style="success",
+        icon_custom_emoji_id=ICON["key"],
     )
     b.adjust(1)
     return b.as_markup()
