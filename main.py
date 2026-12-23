@@ -12,13 +12,13 @@ from aiogram.utils.chat_action import ChatActionSender
 
 from config import (
     BOT_TOKEN, ADMIN_ID, REPORT_GROUP_ID,
-    BINANCE_ID, BEP20_ADDRESS, DP_FEE, MAINTENANCE_FEE, PORT, DB_GROUP_ID
+    BINANCE_ID, BEP20_ADDRESS, DP_FEE, MAINTENANCE_FEE, PORT,
 )
 from db import Store
 import numbers_api
 from keyboard import (
     main_menu, quick_keyboard, quantity_kb,
-    number_actions_kb, otp_only_kb,
+    number_actions_kb, otp_only_kb, loading_cancel_kb,
     deposit_methods, admin_deposit_kb,
 )
 
@@ -30,9 +30,6 @@ def markup_price(api_price: float) -> float:
 
 def fmt_usd(v: float) -> str:
     return f"${v:.2f}"
-
-class BuyFlow(StatesGroup):
-    waiting_qty = State()
 
 class Deposit(StatesGroup):
     amount = State()
@@ -51,7 +48,7 @@ async def start(message: Message, store: Store):
         f"Your balance: <b>{store.get_balance(uid):.2f}$</b>",
         reply_markup=main_menu(), parse_mode="HTML",
     )
-    await message.answer("Use the menu below anytime:", reply_markup=quick_keyboard())
+    await message.answer("Quick menu is always available below:", reply_markup=quick_keyboard())
 
 @router.message(F.text == "💼 Balance")
 @router.callback_query(F.data == "balance")
@@ -75,7 +72,7 @@ async def help_msg(message: Message):
         parse_mode="HTML",
     )
 
-# ---------------- BUY FLOW (QTY + CANCEL + REFRESH) ----------------
+# ---------------- BUY FLOW (MULTI NUMBER, SEPARATE MESSAGES) ----------------
 
 async def show_quantity_selector(msg_or_cb, store: Store):
     panels = await numbers_api.get_panels("tg")
@@ -137,88 +134,93 @@ async def qty_selected(cb: CallbackQuery, store: Store):
             reply_markup=main_menu(),
         )
 
+    # Store active prices for cancel refund
+    store.users.setdefault(uid, {})["active_price"] = unit_price
+    store.users[uid]["active_nid"] = None
+
     loading_msg = await cb.message.edit_text(
-        f"⏳ Buying {qty} China number(s)...\n[░░░░░░░░░░] 0%",
-        reply_markup=number_actions_kb("", ""), # temporary cancel/refresh placeholder not shown until nid
+        f"⏳ Buying {qty} China number(s)...\n[░░░░░░░░░░] 0%"
     )
-    # Note: we hide buttons until we have an id; show cancel/refresh right after first buy
 
     bought_ids = []
-    first_nid = None
 
     async with ChatActionSender.typing(bot=cb.bot, chat_id=cb.message.chat.id):
         for i in range(qty):
             res = await numbers_api.buy_number(panel_id, "tg", country_id, max_price=unit_price, sub_user=str(uid))
             if not res.get("ok"):
-                # refund remaining
-                store.add_balance(uid, unit_price * (qty - i))
+                store.add_balance(uid, round(unit_price * (qty - i), 2))
                 if not bought_ids:
                     return await loading_msg.edit_text(f"❌ Failed: {res.get('message', 'unknown')}")
                 break
             nid = res["number"]["id"]
             bought_ids.append(nid)
-            if first_nid is None:
-                first_nid = nid
 
-    if not bought_ids:
-        return
+    # Animated loading bar
+    for step in range(1, 11):
+        bar = "█" * step + "░" * (10 - step)
+        await loading_msg.edit_text(f"⏳ Searching {len(bought_ids)} number(s)...\n[{bar}] {step*10}%")
+        await asyncio.sleep(0.35)
 
-    # Update loading message with active cancel/refresh for first number
-    for i in range(1, 11):
-        bar = "█" * i + "░" * (10 - i)
-        await loading_msg.edit_text(
-            f"⏳ Searching {len(bought_ids)} number(s)...\n[{bar}] {i*10}%",
-            reply_markup=number_actions_kb("...", first_nid)
+    # For each number: send separate message and poll
+    for idx, nid in enumerate(bought_ids, start=1):
+        num_msg = await cb.message.answer(
+            f"⏳ Number {idx}/{len(bought_ids)}: Searching...",
+            reply_markup=loading_cancel_kb(nid)
         )
-        await asyncio.sleep(0.4)
-
-    # Poll each number sequentially
-    for nid in bought_ids:
-        for _ in range(30):
+        final_phone = ""
+        final_otp = None
+        for _ in range(35):
             await asyncio.sleep(4)
             st = await numbers_api.get_number(nid)
             if not st.get("ok"):
                 continue
             n = st["number"]
-            if n["status"] in ("ready", "otp_received"):
-                phone = str(n.get("phone", "")).replace("+", "")
-                otp_list = n.get("otp") or []
-                otp_code = otp_list[0]["code"] if otp_list else None
+            status = n["status"]
 
-                if otp_code:
-                    # OTP arrived -> edit message to OTP-only view, remove number
-                    await loading_msg.edit_text(
+            if status in ("ready", "otp_received"):
+                final_phone = str(n.get("phone", "")).replace("+", "")
+                otp_list = n.get("otp") or []
+                final_otp = otp_list[0]["code"] if otp_list else None
+
+                if final_otp:
+                    await num_msg.edit_text(
                         f"✅ <b>Success!</b>\n"
-                        f"Number : <b>{phone}</b>\n"
-                        f"OTP : <b>{otp_code}</b>",
+                        f"Number : <b>{final_phone}</b>\n"
+                        f"OTP : <b>{final_otp}</b>",
                         parse_mode="HTML",
-                        reply_markup=otp_only_kb(otp_code),
+                        reply_markup=otp_only_kb(final_otp),
                     )
+                    # Report to group
+                    try:
+                        await cb.bot.send_message(
+                            REPORT_GROUP_ID,
+                            f"📱 <code>{final_phone}</code>\n🔑 <code>{final_otp}</code>\n"
+                            f"👤 @{cb.from_user.username or '-'} (<code>{uid}</code>)\n"
+                            f"💰 {fmt_usd(unit_price)}",
+                            parse_mode="HTML",
+                        )
+                    except Exception:
+                        pass
+                    break
                 else:
-                    # Ready, no OTP yet -> show number + cancel/refresh
-                    await loading_msg.edit_text(
+                    await num_msg.edit_text(
                         f"✅ <b>Success!</b>\n"
-                        f"Number : <b>{phone}</b>",
+                        f"Number : <b>{final_phone}</b>",
                         parse_mode="HTML",
-                        reply_markup=number_actions_kb(phone, nid),
+                        reply_markup=number_actions_kb(final_phone, nid),
                     )
-                # Report to group
-                try:
-                    await cb.bot.send_message(
-                        REPORT_GROUP_ID,
-                        f"📱 <code>{phone}</code>\n🔑 <code>{otp_code or '—'}</code>\n"
-                        f"👤 @{cb.from_user.username or '-'} (<code>{uid}</code>)\n"
-                        f"💰 {fmt_usd(unit_price)}",
-                        parse_mode="HTML",
-                    )
-                except Exception:
-                    pass
-                break
-            if n["status"] in ("no_stock", "failed", "expired", "cancelled"):
+                    # If OTP later arrives, user can press Refresh
+                    # Also auto-poll few more times in background? Keep simple: user can refresh
+                    break
+            elif status in ("no_stock", "failed", "expired", "cancelled"):
                 store.add_balance(uid, unit_price)
-                await loading_msg.edit_text(f"❌ {nid} {n['status']} — balance refunded.")
+                await num_msg.edit_text(f"❌ {status} — refunded {fmt_usd(unit_price)}.")
                 break
-        await asyncio.sleep(0.5)
+        else:
+            await num_msg.edit_text("⏰ Timed out for this number.")
+
+    # Clear active_nid after loop? keep per-number cancel works anyway
+    await loading_msg.edit_text(f"✅ Finished buying {len(bought_ids)} number(s).", reply_markup=main_menu())
 
 # ---------------- COPY / CANCEL / REFRESH ----------------
 
@@ -231,16 +233,13 @@ async def copy_value(cb: CallbackQuery):
 async def cancel_number_cb(cb: CallbackQuery, store: Store):
     nid = cb.data.split(":")[1]
     uid = cb.from_user.id
-    user_data = store.users.get(uid, {})
-    price = user_data.get("active_price", 0.0)
+    price = store.users.get(uid, {}).get("active_price", 0.0)
 
     res = await numbers_api.cancel_number(nid)
     if res.get("ok"):
         refunded = res.get("refunded", price)
         if refunded:
             store.add_balance(uid, refunded)
-        store.users[uid].pop("active_nid", None)
-        store.users[uid].pop("active_price", None)
         await cb.message.edit_text(
             f"✅ Number cancelled.\nRefunded: <b>{fmt_usd(refunded)}</b>",
             parse_mode="HTML",
@@ -248,7 +247,6 @@ async def cancel_number_cb(cb: CallbackQuery, store: Store):
         )
     else:
         await cb.answer("❌ Cannot cancel (code may already have arrived).", show_alert=True)
-        await cb.message.edit_reply_markup(reply_markup=otp_only_kb("..."))
 
 @router.callback_query(F.data.startswith("refresh:"))
 async def refresh_number_cb(cb: CallbackQuery):
