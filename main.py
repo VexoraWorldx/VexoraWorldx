@@ -43,17 +43,13 @@ async def start(message: Message, store: Store):
     store.users.setdefault(uid, {"balance": 0.0, "username": message.from_user.username or ""})
     await store.save_user(uid)
 
-    # Persistent keyboard silently set via a clean welcome reply (no extra text)
     await message.answer(
         f"Welcome, <b>{message.from_user.first_name}</b>\n"
         f"Balance: <b>{store.get_balance(uid):.2f}$</b>",
         reply_markup=main_menu(),
         parse_mode="HTML",
     )
-    # Set persistent reply keyboard directly without printing any extra prompt text
-    # Using answer with empty-ish markup but Telegram requires text; use a single dot or silent effect:
-    # Better: send only once as a tiny message? No—just attach via send_message with no visible junk?
-    # Telegram requires text; we can send zero-width space so user sees nothing.
+    # Persistent keyboard silently activate with zero-width space
     await message.answer("\u200b", reply_markup=quick_keyboard())
 
 @router.message(F.text == "Balance")
@@ -137,10 +133,10 @@ async def qty_selected(cb: CallbackQuery, store: Store):
     if not store.sub_balance(uid, total_cost):
         return await cb.message.edit_text(
             f"Insufficient balance. Need {fmt_usd(total_cost)}.",
-            reply_markup=main_menu(),
+            reply_markup=None,
         )
 
-    await cb.message.edit_text(f"Buying {qty} number(s)...")
+    await cb.message.edit_text(f"Buying {qty} number(s)...", reply_markup=None)
 
     bought_ids = []
     async with ChatActionSender.typing(bot=cb.bot, chat_id=cb.message.chat.id):
@@ -149,7 +145,7 @@ async def qty_selected(cb: CallbackQuery, store: Store):
             if not res.get("ok"):
                 store.add_balance(uid, round(unit_price * (qty - i), 2))
                 if not bought_ids:
-                    return await cb.message.edit_text(f"Failed: {res.get('message', 'unknown')}")
+                    return await cb.message.edit_text(f"Failed: {res.get('message', 'unknown')}", reply_markup=None)
                 break
             nid = res["number"]["id"]
             bought_ids.append(nid)
@@ -214,10 +210,10 @@ async def poll_single_number(bot, chat_message, uid, nid, idx, total, unit_price
         elif status in ("no_stock", "failed", "expired", "cancelled"):
             price = store.users.get(uid, {}).get(f"price_{nid}", unit_price)
             store.add_balance(uid, price)
-            await num_msg.edit_text(f"{status} - refunded {fmt_usd(price)}.", reply_markup=main_menu())
+            await num_msg.edit_text(f"{status} - refunded {fmt_usd(price)}.", reply_markup=None)
             return
 
-    await num_msg.edit_text("Timed out.", reply_markup=main_menu())
+    await num_msg.edit_text("Timed out.", reply_markup=None)
 
 # ---------------- COPY / CANCEL / REFRESH ----------------
 
@@ -237,7 +233,10 @@ async def cancel_number_cb(cb: CallbackQuery, store: Store):
         refunded = res.get("refunded", price)
         if refunded:
             store.add_balance(uid, refunded)
-        await cb.message.edit_text(f"Cancelled. Refunded: {fmt_usd(refunded)}", reply_markup=main_menu())
+        await cb.message.edit_text(
+            f"Cancelled. Refunded: {fmt_usd(refunded)}",
+            reply_markup=None,   # <-- এখানে আর main_menu() বসবে না
+        )
     else:
         await cb.answer("Cannot cancel.", show_alert=True)
 
@@ -247,7 +246,7 @@ async def refresh_number_cb(cb: CallbackQuery):
     await cb.answer("Refreshing...")
     st = await numbers_api.get_number(nid)
     if not st.get("ok"):
-        return await cb.message.edit_text("Expired or not found.", reply_markup=main_menu())
+        return await cb.message.edit_text("Expired or not found.", reply_markup=None)
     n = st["number"]
     phone = str(n.get("phone", "")).replace("+", "")
     otp_list = n.get("otp") or []
@@ -320,7 +319,7 @@ async def deposit_proof(message: Message, state: FSMContext, store: Store):
     store.deposits[did]["total"] = data["total"]
     store.deposits[did]["proof"] = message.text or "image"
     await state.clear()
-    await message.answer("Sent to admin. Wait for approval.", reply_markup=main_menu())
+    await message.answer("Sent to admin. Wait for approval.", reply_markup=None)
     try:
         await message.bot.send_message(
             ADMIN_ID,
@@ -335,7 +334,7 @@ async def deposit_proof(message: Message, state: FSMContext, store: Store):
 @router.callback_query(F.data == "back")
 async def back(cb: CallbackQuery):
     await cb.answer()
-    await cb.message.edit_text("Menu:", reply_markup=main_menu())
+    await cb.message.edit_text("Menu:", reply_markup=None)
 
 # ---------------- ADMIN ----------------
 
@@ -353,7 +352,7 @@ async def admin_action(cb: CallbackQuery, store: Store):
         await store.save_user(dep["user_id"])
         store.set_deposit_status(did, "approved")
         await cb.answer("Approved")
-        await cb.message.edit_text(cb.message.text + "\n\nApproved")
+        await cb.message.edit_text(cb.message.text + "\n\nApproved", reply_markup=None)
         try:
             await cb.bot.send_message(dep["user_id"], f"Deposit approved: ${dep['amount']:.2f} added.")
         except Exception:
@@ -361,7 +360,7 @@ async def admin_action(cb: CallbackQuery, store: Store):
     else:
         store.set_deposit_status(did, "rejected")
         await cb.answer("Rejected")
-        await cb.message.edit_text(cb.message.text + "\n\nRejected")
+        await cb.message.edit_text(cb.message.text + "\n\nRejected", reply_markup=None)
 
 @router.message(Command("setmin"))
 async def set_min(message: Message, store: Store):
