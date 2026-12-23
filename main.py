@@ -24,6 +24,8 @@ from keyboard import (
 from ui import (
     welcome_text, progress_bar, number_text, otp_text,
     cancelled_text, deposit_methods_text,
+    deposit_amount_prompt, deposit_payment_details,
+    deposit_sent_text, deposit_admin_text,
     EMOJI_TICK, EMOJI_CROSS, EMOJI_SPARKLES,
     EMOJI_CARD, EMOJI_KEY, WALLET, BINANCE,
 )
@@ -170,15 +172,17 @@ async def qty_selected(cb: CallbackQuery, store: Store):
 
     await cb.message.edit_text(f"{EMOJI_SPARKLES} Buying {qty} number(s)...", parse_mode="HTML")
 
-    bought = []  # list of (nid, unit_price)
+    bought = []
     async with ChatActionSender.typing(bot=cb.bot, chat_id=cb.message.chat.id):
         for i in range(qty):
             res = await numbers_api.buy_number(panel_id, "tg", country_id, max_price=unit_price, sub_user=str(uid))
             if not res.get("ok"):
-                # refund the un-bought count
                 await store.add_balance(uid, round(unit_price * (qty - i), 2))
                 if not bought:
-                    return await cb.message.edit_text(f"{EMOJI_CROSS} Failed: {res.get('message', 'unknown')}", reply_markup=None)
+                    return await cb.message.edit_text(
+                        f"{EMOJI_CROSS} Failed: {res.get('message', 'unknown')}",
+                        reply_markup=None, parse_mode="HTML",
+                    )
                 break
             nid = res["number"]["id"]
             bought.append((nid, unit_price))
@@ -242,7 +246,10 @@ async def poll_single_number(bot, chat_message, uid, nid, idx, total, unit_price
                 return
         elif status in ("no_stock", "failed", "expired", "cancelled"):
             await store.add_balance(uid, unit_price)
-            await num_msg.edit_text(f"{EMOJI_CROSS} {status} - refunded {fmt_usd(unit_price)}.", reply_markup=None, parse_mode="HTML")
+            await num_msg.edit_text(
+                f"{EMOJI_CROSS} {status} - refunded {fmt_usd(unit_price)}.",
+                reply_markup=None, parse_mode="HTML",
+            )
             return
 
     await num_msg.edit_text(f"{EMOJI_CROSS} Timed out.", reply_markup=None, parse_mode="HTML")
@@ -261,7 +268,6 @@ async def cancel_number_cb(cb: CallbackQuery, store: Store):
 
     res = await numbers_api.cancel_number(nid)
     if res.get("ok"):
-        # API returns refunded amount
         refunded = float(res.get("refunded", 0.0))
         if refunded > 0:
             await store.add_balance(uid, refunded)
@@ -278,7 +284,10 @@ async def refresh_number_cb(cb: CallbackQuery):
     await cb.answer("Refreshing...")
     st = await numbers_api.get_number(nid)
     if not st.get("ok"):
-        return await cb.message.edit_text(f"{EMOJI_CROSS} Expired or not found.", reply_markup=None, parse_mode="HTML")
+        return await cb.message.edit_text(
+            f"{EMOJI_CROSS} Expired or not found.",
+            reply_markup=None, parse_mode="HTML",
+        )
     n = st["number"]
     phone = str(n.get("phone", "")).replace("+", "")
     otp_list = n.get("otp") or []
@@ -319,30 +328,30 @@ async def deposit_method(cb: CallbackQuery, state: FSMContext, store: Store):
     method = cb.data.split(":")[1]
     await state.update_data(method=method)
     await state.set_state(Deposit.amount)
-    await cb.message.edit_text(f"{WALLET} Method: <b>{method}</b>\nEnter amount:", parse_mode="HTML")
+    await cb.message.edit_text(
+        deposit_amount_prompt(method, store.settings["min_deposit"]),
+        parse_mode="HTML",
+    )
 
 @router.message(Deposit.amount)
 async def deposit_amount(message: Message, state: FSMContext, store: Store):
     try:
         amount = float(message.text.replace("$", "").strip())
     except ValueError:
-        return await message.answer("Enter a number.")
+        return await message.answer("Please enter a valid number.")
     if amount < store.settings["min_deposit"]:
-        return await message.answer(f"Minimum is ${store.settings['min_deposit']:.2f}")
+        return await message.answer(
+            f"Minimum deposit is ${store.settings['min_deposit']:.2f}"
+        )
     fee = DP_FEE + MAINTENANCE_FEE
     total = round(amount + fee, 2)
     await state.update_data(amount=amount, total=total)
     await state.set_state(Deposit.proof)
     data = await state.get_data()
-    pay_info = (
-        f"Binance ID: <code>{BINANCE_ID}</code>"
-        if data["method"] == "binance"
-        else f"BEP20: <code>{BEP20_ADDRESS}</code>"
-    )
+    method = data["method"]
+    pay_info = BINANCE_ID if method == "binance" else BEP20_ADDRESS
     await message.answer(
-        f"{EMOJI_CARD} Send <b>${total:.2f}</b> to:\n{pay_info}\n"
-        f"(Deposit ${amount:.2f} + Fee ${fee:.2f})\n\n"
-        f"Send proof (screenshot / txid):",
+        deposit_payment_details(method, pay_info, amount, total, fee),
         parse_mode="HTML",
     )
 
@@ -350,19 +359,18 @@ async def deposit_amount(message: Message, state: FSMContext, store: Store):
 async def deposit_proof(message: Message, state: FSMContext, store: Store):
     data = await state.get_data()
     uid = message.from_user.id
+    proof = message.text or "image"
     did = await store.create_deposit(
-        uid, data["amount"], data["method"],
-        message.text or "image", data["total"]
+        uid, data["amount"], data["method"], proof, data["total"]
     )
     await state.clear()
-    await message.answer(f"{EMOJI_TICK} Sent to admin. Wait for approval.", reply_markup=None, parse_mode="HTML")
+    await message.answer(deposit_sent_text(), parse_mode="HTML")
     try:
         await message.bot.send_message(
             ADMIN_ID,
-            f"{BINANCE} Deposit request\nUser: <code>{uid}</code>\nMethod: {data['method']}\n"
-            f"Amount: ${data['amount']:.2f}\nTotal: ${data['total']:.2f}\n"
-            f"Proof: {message.text or 'image'}",
-            parse_mode="HTML", reply_markup=admin_deposit_kb(did),
+            deposit_admin_text(uid, data["method"], data["amount"], data["total"], proof),
+            parse_mode="HTML",
+            reply_markup=admin_deposit_kb(did),
         )
     except Exception as e:
         print("admin notify error:", e)
@@ -387,15 +395,25 @@ async def admin_action(cb: CallbackQuery, store: Store):
         await store.add_balance(dep["user_id"], dep["amount"])
         await store.set_deposit_status(did, "approved")
         await cb.answer("Approved")
-        await cb.message.edit_text(cb.message.text + f"\n\n{EMOJI_TICK} Approved", reply_markup=None, parse_mode="HTML")
+        await cb.message.edit_text(
+            cb.message.text + f"\n\n{EMOJI_TICK} Approved",
+            reply_markup=None, parse_mode="HTML",
+        )
         try:
-            await cb.bot.send_message(dep["user_id"], f"{EMOJI_TICK} Deposit approved: ${dep['amount']:.2f} added.", parse_mode="HTML")
+            await cb.bot.send_message(
+                dep["user_id"],
+                f"{EMOJI_TICK} Deposit approved: ${dep['amount']:.2f} added.",
+                parse_mode="HTML",
+            )
         except Exception:
             pass
     else:
         await store.set_deposit_status(did, "rejected")
         await cb.answer("Rejected")
-        await cb.message.edit_text(cb.message.text + f"\n\n{EMOJI_CROSS} Rejected", reply_markup=None, parse_mode="HTML")
+        await cb.message.edit_text(
+            cb.message.text + f"\n\n{EMOJI_CROSS} Rejected",
+            reply_markup=None, parse_mode="HTML",
+        )
 
 # ---------------- DUMMY HTTP SERVER ----------------
 
