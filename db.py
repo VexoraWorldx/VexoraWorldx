@@ -3,6 +3,7 @@ import asyncpg
 
 DATABASE_URL = os.getenv("DATABASE_URL")
 
+
 class Store:
     def __init__(self, bot):
         self.bot = bot
@@ -16,16 +17,16 @@ class Store:
                 CREATE TABLE IF NOT EXISTS users (
                     user_id BIGINT PRIMARY KEY,
                     username TEXT,
-                    balance NUMERIC DEFAULT 0
+                    balance DOUBLE PRECISION DEFAULT 0
                 );
                 CREATE TABLE IF NOT EXISTS deposits (
                     id BIGSERIAL PRIMARY KEY,
                     user_id BIGINT,
-                    amount NUMERIC,
+                    amount DOUBLE PRECISION,
                     method TEXT,
                     status TEXT DEFAULT 'pending',
                     proof TEXT,
-                    total NUMERIC,
+                    total DOUBLE PRECISION,
                     created_at TIMESTAMP DEFAULT NOW()
                 );
             """)
@@ -47,11 +48,12 @@ class Store:
 
     async def add_balance(self, user_id: int, amount: float):
         async with self.pool.acquire() as conn:
-            await conn.execute("""
-                INSERT INTO users (user_id, balance) VALUES ($1, $2)
-                ON CONFLICT (user_id) DO UPDATE
-                SET balance = users.balance + $2
-            """, user_id, amount)
+            async with conn.transaction():
+                await conn.execute("""
+                    INSERT INTO users (user_id, balance) VALUES ($1, $2)
+                    ON CONFLICT (user_id) DO UPDATE
+                    SET balance = users.balance + $2
+                """, user_id, amount)
 
     async def sub_balance(self, user_id: int, amount: float) -> bool:
         async with self.pool.acquire() as conn:
