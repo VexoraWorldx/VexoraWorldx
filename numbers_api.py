@@ -30,7 +30,9 @@ async def get_prices(panel: str, service: str, country: str):
     return await _get("/prices", {"panel": panel, "service": service, "country": country})
 
 async def buy_number(panel: str, service: str, country: str, max_price: float, sub_user: str = ""):
-    body = {"panel": panel, "service": service, "country": country, "max_price": max_price}
+    # Stock bug fix: API-র আসল দামের চেয়ে সামান্য বেশি দিন যাতে no_stock না আসে
+    safe_max = round(max_price + 0.01, 4)
+    body = {"panel": panel, "service": service, "country": country, "max_price": safe_max}
     if sub_user:
         body["sub_user"] = sub_user
     return await _post("/numbers", body, idem=str(uuid.uuid4()))
