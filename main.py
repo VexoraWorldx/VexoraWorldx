@@ -35,25 +35,33 @@ from ui import (
 
 router = Router()
 
+_processed_nids: set[str] = set()
+
+
 def markup_price(api_price: float) -> float:
     d = Decimal(str(api_price))
     return float(d.quantize(Decimal("0.01"), rounding=ROUND_CEILING))
 
+
 def fmt_usd(v: float) -> str:
     return f"${v:.2f}"
+
 
 def is_admin(uid: int) -> bool:
     return uid == ADMIN_ID
 
+
 class Deposit(StatesGroup):
     amount = State()
     proof = State()
+
 
 class AdminStates(StatesGroup):
     add_input = State()
     deduct_input = State()
     lookup_input = State()
     broadcast_input = State()
+
 
 # ---------------- START ----------------
 
@@ -76,19 +84,23 @@ async def start(message: Message, store: Store):
     )
     await message.answer("Menu:", reply_markup=quick_keyboard())
 
+
 # ---------------- USER REPLY KEYBOARD ----------------
 
 @router.message(F.text == "Buy Number")
 async def buy_start_msg(message: Message, store: Store):
     await show_quantity_selector(message, store)
 
+
 @router.message(F.text == "Deposit")
 async def deposit_start_msg(message: Message, store: Store):
     await deposit_start(message, store)
 
+
 @router.message(F.text == "Balance")
 async def balance_msg(message: Message, store: Store):
     await balance(message, store)
+
 
 @router.message(F.text == "Profile")
 async def profile_msg(message: Message, store: Store):
@@ -100,6 +112,7 @@ async def profile_msg(message: Message, store: Store):
         f"{WALLET} Balance: <b>{bal:.2f}$</b>",
         parse_mode="HTML",
     )
+
 
 # ---------------- BALANCE ----------------
 
@@ -113,6 +126,7 @@ async def balance_cb(cb: CallbackQuery, store: Store):
         parse_mode="HTML", reply_markup=None,
     )
 
+
 async def balance(event, store: Store):
     uid = event.from_user.id
     bal = await store.get_balance(uid)
@@ -122,6 +136,7 @@ async def balance(event, store: Store):
         await event.message.edit_text(txt, reply_markup=None, parse_mode="HTML")
     else:
         await event.answer(txt, parse_mode="HTML")
+
 
 # ---------------- BUY FLOW ----------------
 
@@ -154,10 +169,12 @@ async def show_quantity_selector(msg_or_cb, store: Store):
     else:
         await msg_or_cb.answer(txt, reply_markup=quantity_kb(), parse_mode="HTML")
 
+
 @router.callback_query(F.data == "buy")
 async def buy_start_cb(cb: CallbackQuery, store: Store):
     await cb.answer()
     await show_quantity_selector(cb, store)
+
 
 @router.callback_query(F.data.startswith("qty:"))
 async def qty_selected(cb: CallbackQuery, store: Store):
@@ -185,12 +202,15 @@ async def qty_selected(cb: CallbackQuery, store: Store):
     await cb.message.edit_text(f"{EMOJI_SPARKLES} Buying {qty} number(s)...", parse_mode="HTML")
 
     bought = []
+    failed_count = 0
     async with ChatActionSender.typing(bot=cb.bot, chat_id=cb.message.chat.id):
         for i in range(qty):
-            res = await numbers_api.buy_number(panel_id, "tg", country_id, max_price=unit_price, sub_user=str(uid))
+            res = await numbers_api.buy_number(panel_id, "tg", country_id,
+                                               max_price=unit_price, sub_user=str(uid))
             if not res.get("ok"):
-                await store.add_balance(uid, round(unit_price * (qty - i), 2))
+                failed_count = qty - i
                 if not bought:
+                    await store.add_balance(uid, round(unit_price * failed_count, 2))
                     return await cb.message.edit_text(
                         f"{EMOJI_CROSS} Failed: {res.get('message', 'unknown')}",
                         reply_markup=None, parse_mode="HTML",
@@ -199,10 +219,20 @@ async def qty_selected(cb: CallbackQuery, store: Store):
             nid = res["number"]["id"]
             bought.append((nid, unit_price))
 
+    if failed_count > 0:
+        await store.add_balance(uid, round(unit_price * failed_count, 2))
+
     for idx, (nid, up) in enumerate(bought, start=1):
-        asyncio.create_task(poll_single_number(cb.bot, cb.message, uid, nid, idx, len(bought), up, store))
+        asyncio.create_task(
+            poll_single_number(cb.bot, cb.message, uid, nid, idx, len(bought), up, store)
+        )
+
 
 async def poll_single_number(bot, chat_message, uid, nid, idx, total, unit_price, store: Store):
+    if nid in _processed_nids:
+        return
+    _processed_nids.add(nid)
+
     num_msg = await chat_message.answer(
         f"{WALLET} Number {idx}/{total}: searching...",
         reply_markup=loading_cancel_kb(nid),
@@ -272,12 +302,26 @@ async def poll_single_number(bot, chat_message, uid, nid, idx, total, unit_price
         reply_markup=None, parse_mode="HTML",
     )
 
-# ---------------- CANCEL / REFRESH ----------------
+
+# ---------------- COPY / CANCEL / REFRESH ----------------
+
+@router.callback_query(F.data.startswith("copy:"))
+async def copy_value(cb: CallbackQuery):
+    value = cb.data[len("copy:"):]
+    if ":" in value and len(value) > 30:
+        return await cb.answer("Invalid data", show_alert=True)
+    await cb.answer(f"Copied: {value}", show_alert=True)
+
 
 @router.callback_query(F.data.startswith("cancel:"))
 async def cancel_number_cb(cb: CallbackQuery, store: Store):
     nid = cb.data.split(":")[1]
     uid = cb.from_user.id
+
+    cancel_key = f"cancel:{nid}"
+    if cancel_key in _processed_nids:
+        return await cb.answer("Already cancelled.", show_alert=True)
+    _processed_nids.add(cancel_key)
 
     res = await numbers_api.cancel_number(nid)
     if res.get("ok"):
@@ -290,6 +334,7 @@ async def cancel_number_cb(cb: CallbackQuery, store: Store):
         )
     else:
         await cb.answer("Cannot cancel.", show_alert=True)
+
 
 @router.callback_query(F.data.startswith("refresh:"))
 async def refresh_number_cb(cb: CallbackQuery):
@@ -321,6 +366,7 @@ async def refresh_number_cb(cb: CallbackQuery):
     else:
         await cb.answer("Still searching...", show_alert=True)
 
+
 # ---------------- DEPOSIT ----------------
 
 async def deposit_start(event, store: Store):
@@ -331,10 +377,12 @@ async def deposit_start(event, store: Store):
     else:
         await event.answer(txt, reply_markup=deposit_methods(), parse_mode="HTML")
 
+
 @router.callback_query(F.data == "deposit")
 async def deposit_cb(cb: CallbackQuery, store: Store):
     await cb.answer()
     await deposit_start(cb, store)
+
 
 @router.callback_query(F.data.startswith("dp:"))
 async def deposit_method(cb: CallbackQuery, state: FSMContext, store: Store):
@@ -345,6 +393,7 @@ async def deposit_method(cb: CallbackQuery, state: FSMContext, store: Store):
         deposit_amount_prompt(method, store.settings["min_deposit"]),
         parse_mode="HTML",
     )
+
 
 @router.message(Deposit.amount)
 async def deposit_amount(message: Message, state: FSMContext, store: Store):
@@ -367,6 +416,7 @@ async def deposit_amount(message: Message, state: FSMContext, store: Store):
         deposit_payment_details(method, pay_info, amount, total, fee),
         parse_mode="HTML",
     )
+
 
 @router.message(Deposit.proof)
 async def deposit_proof(message: Message, state: FSMContext, store: Store):
@@ -408,10 +458,12 @@ async def deposit_proof(message: Message, state: FSMContext, store: Store):
     except Exception as e:
         print("admin notify error:", e)
 
+
 @router.callback_query(F.data == "back")
 async def back(cb: CallbackQuery):
     await cb.answer()
     await cb.message.edit_text("Menu:", reply_markup=None)
+
 
 # ---------------- ADMIN ----------------
 
@@ -426,12 +478,14 @@ async def cmd_admin(message: Message):
         reply_markup=admin_reply_keyboard(),
     )
 
+
 @router.message(F.text == "Add Balance")
 async def adm_rk_add(message: Message, state: FSMContext):
     if not is_admin(message.from_user.id):
         return
     await state.set_state(AdminStates.add_input)
     await message.answer(admin_add_prompt(), parse_mode="HTML")
+
 
 @router.message(F.text == "Deduct Balance")
 async def adm_rk_deduct(message: Message, state: FSMContext):
@@ -440,12 +494,15 @@ async def adm_rk_deduct(message: Message, state: FSMContext):
     await state.set_state(AdminStates.deduct_input)
     await message.answer(admin_deduct_prompt(), parse_mode="HTML")
 
+
 @router.message(F.text == "Pending Deposits")
 async def adm_rk_pending(message: Message, store: Store):
     if not is_admin(message.from_user.id):
         return
     async with store.pool.acquire() as conn:
-        rows = await conn.fetch("SELECT * FROM deposits WHERE status='pending' ORDER BY id DESC LIMIT 20")
+        rows = await conn.fetch(
+            "SELECT * FROM deposits WHERE status='pending' ORDER BY id DESC LIMIT 20"
+        )
     if not rows:
         return await message.answer("No pending deposits.")
     for r in rows:
@@ -458,6 +515,7 @@ async def adm_rk_pending(message: Message, store: Store):
             message.from_user.id, caption,
             parse_mode="HTML", reply_markup=admin_deposit_kb(dep["id"]),
         )
+
 
 @router.message(F.text == "Stats")
 async def adm_rk_stats(message: Message, store: Store):
@@ -475,12 +533,14 @@ async def adm_rk_stats(message: Message, store: Store):
         parse_mode="HTML",
     )
 
+
 @router.message(F.text == "Broadcast")
 async def adm_rk_broadcast(message: Message, state: FSMContext):
     if not is_admin(message.from_user.id):
         return
     await state.set_state(AdminStates.broadcast_input)
     await message.answer("Send the broadcast message text:")
+
 
 @router.message(F.text == "User Lookup")
 async def adm_rk_lookup(message: Message, state: FSMContext):
@@ -489,12 +549,14 @@ async def adm_rk_lookup(message: Message, state: FSMContext):
     await state.set_state(AdminStates.lookup_input)
     await message.answer(admin_lookup_prompt(), parse_mode="HTML")
 
+
 @router.message(F.text == "Back")
 async def adm_rk_back(message: Message, state: FSMContext):
     if not is_admin(message.from_user.id):
         return
     await state.clear()
     await message.answer("Back to user menu.", reply_markup=quick_keyboard())
+
 
 @router.message(AdminStates.add_input)
 async def adm_add_input(message: Message, state: FSMContext, store: Store):
@@ -515,6 +577,7 @@ async def adm_add_input(message: Message, state: FSMContext, store: Store):
         parse_mode="HTML", reply_markup=admin_reply_keyboard(),
     )
 
+
 @router.message(AdminStates.deduct_input)
 async def adm_deduct_input(message: Message, state: FSMContext, store: Store):
     if not is_admin(message.from_user.id):
@@ -526,16 +589,17 @@ async def adm_deduct_input(message: Message, state: FSMContext, store: Store):
         uid, amt = int(parts[0]), float(parts[1])
     except ValueError:
         return await message.answer("Invalid numbers.")
-    bal = await store.get_balance(uid)
-    if bal < amt:
+    ok = await store.sub_balance(uid, amt)
+    if not ok:
+        bal = await store.get_balance(uid)
         return await message.answer(f"Insufficient: user has ${bal:.2f}")
-    await store.add_balance(uid, -amt)
     new_bal = await store.get_balance(uid)
     await state.clear()
     await message.answer(
         admin_balance_changed(uid, amt, new_bal, False),
         parse_mode="HTML", reply_markup=admin_reply_keyboard(),
     )
+
 
 @router.message(AdminStates.lookup_input)
 async def adm_lookup_input(message: Message, state: FSMContext, store: Store):
@@ -551,6 +615,7 @@ async def adm_lookup_input(message: Message, state: FSMContext, store: Store):
         admin_user_info(uid, bal),
         parse_mode="HTML", reply_markup=admin_reply_keyboard(),
     )
+
 
 @router.message(AdminStates.broadcast_input)
 async def adm_broadcast_text(message: Message, state: FSMContext, store: Store):
@@ -571,6 +636,7 @@ async def adm_broadcast_text(message: Message, state: FSMContext, store: Store):
         f"Broadcast sent to {sent} user(s).",
         reply_markup=admin_reply_keyboard(),
     )
+
 
 @router.callback_query(F.data.startswith("adm:"))
 async def admin_action(cb: CallbackQuery, store: Store):
@@ -611,6 +677,7 @@ async def admin_action(cb: CallbackQuery, store: Store):
             reply_markup=None, parse_mode="HTML",
         )
 
+
 # ---------------- DUMMY HTTP SERVER ----------------
 
 async def start_dummy_server():
@@ -625,6 +692,7 @@ async def start_dummy_server():
     await site.start()
     print(f"Dummy server started on port {PORT}")
 
+
 async def main():
     bot = Bot(token=BOT_TOKEN, default=DefaultBotProperties(parse_mode="HTML"))
     dp = Dispatcher(storage=MemoryStorage())
@@ -635,6 +703,7 @@ async def main():
     await start_dummy_server()
     print("Bot is starting...")
     await dp.start_polling(bot)
+
 
 if __name__ == "__main__":
     try:
