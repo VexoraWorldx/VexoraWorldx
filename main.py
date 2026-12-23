@@ -24,8 +24,8 @@ from keyboard import (
 from ui import (
     welcome_text, progress_bar, number_text, otp_text,
     cancelled_text, deposit_methods_text,
-    EMOJI_TICK, EMOJI_CROSS, EMOJI_COIN, EMOJI_SPARKLES,
-    EMOJI_CARD, EMOJI_KEY, EMOJI_DIAMOND,
+    EMOJI_TICK, EMOJI_CROSS, EMOJI_SPARKLES,
+    EMOJI_CARD, EMOJI_KEY, WALLET, BINANCE,
 )
 
 router = Router()
@@ -49,7 +49,6 @@ async def start(message: Message, store: Store):
     store.users.setdefault(uid, {"balance": 0.0, "username": message.from_user.username or ""})
     await store.save_user(uid)
 
-    # Purano ReplyKeyboard clear kore notun colorful keyboard bosano
     try:
         rm = await message.answer(".", reply_markup=ReplyKeyboardRemove())
         await rm.delete()
@@ -81,9 +80,9 @@ async def profile_msg(message: Message, store: Store):
     uid = message.from_user.id
     bal = store.get_balance(uid)
     await message.answer(
-        f"{EMOJI_COIN} <b>Profile</b>\n"
+        f"{EMOJI_CARD} <b>Profile</b>\n"
         f"User ID: <code>{uid}</code>\n"
-        f"Balance: <b>{bal:.2f}$</b>",
+        f"{WALLET} Balance: <b>{bal:.2f}$</b>",
         parse_mode="HTML",
     )
 
@@ -94,13 +93,13 @@ async def balance_cb(cb: CallbackQuery, store: Store):
     await cb.answer()
     uid = cb.from_user.id
     await cb.message.edit_text(
-        f"{EMOJI_COIN} Balance: <b>{store.get_balance(uid):.2f}$</b>",
+        f"{WALLET} Balance: <b>{store.get_balance(uid):.2f}$</b>",
         parse_mode="HTML", reply_markup=None,
     )
 
 async def balance(event, store: Store):
     uid = event.from_user.id
-    txt = f"{EMOJI_COIN} Balance: <b>{store.get_balance(uid):.2f}$</b>"
+    txt = f"{WALLET} Balance: <b>{store.get_balance(uid):.2f}$</b>"
     if isinstance(event, CallbackQuery):
         await event.answer()
         await event.message.edit_text(txt, reply_markup=None, parse_mode="HTML")
@@ -130,7 +129,7 @@ async def show_quantity_selector(msg_or_cb, store: Store):
 
     txt = (
         f"{EMOJI_SPARKLES} <b>China Number</b>\n"
-        f"{EMOJI_COIN} Unit price: <b>{fmt_usd(unit_price)}</b>\n\n"
+        f"{WALLET} Unit price: <b>{fmt_usd(unit_price)}</b>\n\n"
         f"Select quantity:"
     )
     if isinstance(msg_or_cb, CallbackQuery):
@@ -185,7 +184,7 @@ async def qty_selected(cb: CallbackQuery, store: Store):
 
 async def poll_single_number(bot, chat_message, uid, nid, idx, total, unit_price, store: Store):
     num_msg = await chat_message.answer(
-        f"{EMOJI_COIN} Number {idx}/{total}: searching...",
+        f"{WALLET} Number {idx}/{total}: searching...",
         reply_markup=loading_cancel_kb(nid),
         parse_mode="HTML",
     )
@@ -193,7 +192,7 @@ async def poll_single_number(bot, chat_message, uid, nid, idx, total, unit_price
     for step in range(1, 11):
         try:
             await num_msg.edit_text(
-                f"{EMOJI_COIN} Number {idx}/{total}: searching\n[{progress_bar(step, 10)}] {step*10}%",
+                f"{WALLET} Number {idx}/{total}: searching\n[{progress_bar(step, 10)}] {step*10}%",
                 reply_markup=loading_cancel_kb(nid),
                 parse_mode="HTML",
             )
@@ -317,7 +316,7 @@ async def deposit_method(cb: CallbackQuery, state: FSMContext, store: Store):
     method = cb.data.split(":")[1]
     await state.update_data(method=method)
     await state.set_state(Deposit.amount)
-    await cb.message.edit_text(f"{EMOJI_COIN} Method: <b>{method}</b>\nEnter amount:", parse_mode="HTML")
+    await cb.message.edit_text(f"{WALLET} Method: <b>{method}</b>\nEnter amount:", parse_mode="HTML")
 
 @router.message(Deposit.amount)
 async def deposit_amount(message: Message, state: FSMContext, store: Store):
@@ -356,7 +355,7 @@ async def deposit_proof(message: Message, state: FSMContext, store: Store):
     try:
         await message.bot.send_message(
             ADMIN_ID,
-            f"{EMOJI_DIAMOND} Deposit request\nUser: <code>{uid}</code>\nMethod: {data['method']}\n"
+            f"{BINANCE} Deposit request\nUser: <code>{uid}</code>\nMethod: {data['method']}\n"
             f"Amount: ${data['amount']:.2f}\nTotal: ${data['total']:.2f}\n"
             f"Proof: {message.text or 'image'}",
             parse_mode="HTML", reply_markup=admin_deposit_kb(did),
