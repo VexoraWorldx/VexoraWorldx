@@ -46,8 +46,8 @@ class Deposit(StatesGroup):
 @router.message(CommandStart())
 async def start(message: Message, store: Store):
     uid = message.from_user.id
-    store.users.setdefault(uid, {"balance": 0.0, "username": message.from_user.username or ""})
-    await store.save_user(uid)
+    uname = message.from_user.username or ""
+    await store.save_user(uid, uname)
 
     try:
         rm = await message.answer(".", reply_markup=ReplyKeyboardRemove())
@@ -55,8 +55,9 @@ async def start(message: Message, store: Store):
     except Exception:
         pass
 
+    bal = await store.get_balance(uid)
     await message.answer(
-        welcome_text(message.from_user.first_name, store.get_balance(uid)),
+        welcome_text(message.from_user.first_name, bal),
         parse_mode="HTML",
     )
     await message.answer("Menu:", reply_markup=quick_keyboard())
@@ -78,7 +79,7 @@ async def balance_msg(message: Message, store: Store):
 @router.message(F.text == "Profile")
 async def profile_msg(message: Message, store: Store):
     uid = message.from_user.id
-    bal = store.get_balance(uid)
+    bal = await store.get_balance(uid)
     await message.answer(
         f"{EMOJI_CARD} <b>Profile</b>\n"
         f"User ID: <code>{uid}</code>\n"
@@ -86,20 +87,22 @@ async def profile_msg(message: Message, store: Store):
         parse_mode="HTML",
     )
 
-# ---------------- BALANCE / PROFILE (INLINE) ----------------
+# ---------------- BALANCE (INLINE) ----------------
 
 @router.callback_query(F.data == "balance")
 async def balance_cb(cb: CallbackQuery, store: Store):
     await cb.answer()
     uid = cb.from_user.id
+    bal = await store.get_balance(uid)
     await cb.message.edit_text(
-        f"{WALLET} Balance: <b>{store.get_balance(uid):.2f}$</b>",
+        f"{WALLET} Balance: <b>{bal:.2f}$</b>",
         parse_mode="HTML", reply_markup=None,
     )
 
 async def balance(event, store: Store):
     uid = event.from_user.id
-    txt = f"{WALLET} Balance: <b>{store.get_balance(uid):.2f}$</b>"
+    bal = await store.get_balance(uid)
+    txt = f"{WALLET} Balance: <b>{bal:.2f}$</b>"
     if isinstance(event, CallbackQuery):
         await event.answer()
         await event.message.edit_text(txt, reply_markup=None, parse_mode="HTML")
@@ -158,7 +161,8 @@ async def qty_selected(cb: CallbackQuery, store: Store):
     unit_price = markup_price(chosen["price"])
     total_cost = round(unit_price * qty, 2)
 
-    if not store.sub_balance(uid, total_cost):
+    ok = await store.sub_balance(uid, total_cost)
+    if not ok:
         return await cb.message.edit_text(
             f"{EMOJI_CROSS} Insufficient balance. Need {fmt_usd(total_cost)}.",
             reply_markup=None, parse_mode="HTML",
@@ -166,21 +170,21 @@ async def qty_selected(cb: CallbackQuery, store: Store):
 
     await cb.message.edit_text(f"{EMOJI_SPARKLES} Buying {qty} number(s)...", parse_mode="HTML")
 
-    bought_ids = []
+    bought = []  # list of (nid, unit_price)
     async with ChatActionSender.typing(bot=cb.bot, chat_id=cb.message.chat.id):
         for i in range(qty):
             res = await numbers_api.buy_number(panel_id, "tg", country_id, max_price=unit_price, sub_user=str(uid))
             if not res.get("ok"):
-                store.add_balance(uid, round(unit_price * (qty - i), 2))
-                if not bought_ids:
+                # refund the un-bought count
+                await store.add_balance(uid, round(unit_price * (qty - i), 2))
+                if not bought:
                     return await cb.message.edit_text(f"{EMOJI_CROSS} Failed: {res.get('message', 'unknown')}", reply_markup=None)
                 break
             nid = res["number"]["id"]
-            bought_ids.append(nid)
-            store.users.setdefault(uid, {})[f"price_{nid}"] = unit_price
+            bought.append((nid, unit_price))
 
-    for idx, nid in enumerate(bought_ids, start=1):
-        asyncio.create_task(poll_single_number(cb.bot, cb.message, uid, nid, idx, len(bought_ids), unit_price, store))
+    for idx, (nid, up) in enumerate(bought, start=1):
+        asyncio.create_task(poll_single_number(cb.bot, cb.message, uid, nid, idx, len(bought), up, store))
 
 async def poll_single_number(bot, chat_message, uid, nid, idx, total, unit_price, store: Store):
     num_msg = await chat_message.answer(
@@ -237,9 +241,8 @@ async def poll_single_number(bot, chat_message, uid, nid, idx, total, unit_price
                 )
                 return
         elif status in ("no_stock", "failed", "expired", "cancelled"):
-            price = store.users.get(uid, {}).get(f"price_{nid}", unit_price)
-            store.add_balance(uid, price)
-            await num_msg.edit_text(f"{EMOJI_CROSS} {status} - refunded {fmt_usd(price)}.", reply_markup=None, parse_mode="HTML")
+            await store.add_balance(uid, unit_price)
+            await num_msg.edit_text(f"{EMOJI_CROSS} {status} - refunded {fmt_usd(unit_price)}.", reply_markup=None, parse_mode="HTML")
             return
 
     await num_msg.edit_text(f"{EMOJI_CROSS} Timed out.", reply_markup=None, parse_mode="HTML")
@@ -255,13 +258,13 @@ async def copy_value(cb: CallbackQuery):
 async def cancel_number_cb(cb: CallbackQuery, store: Store):
     nid = cb.data.split(":")[1]
     uid = cb.from_user.id
-    price = store.users.get(uid, {}).get(f"price_{nid}", 0.0)
 
     res = await numbers_api.cancel_number(nid)
     if res.get("ok"):
-        refunded = res.get("refunded", price)
-        if refunded:
-            store.add_balance(uid, refunded)
+        # API returns refunded amount
+        refunded = float(res.get("refunded", 0.0))
+        if refunded > 0:
+            await store.add_balance(uid, refunded)
         await cb.message.edit_text(
             cancelled_text(refunded),
             reply_markup=None, parse_mode="HTML",
@@ -347,9 +350,10 @@ async def deposit_amount(message: Message, state: FSMContext, store: Store):
 async def deposit_proof(message: Message, state: FSMContext, store: Store):
     data = await state.get_data()
     uid = message.from_user.id
-    did = store.create_deposit(uid, data["amount"], data["method"])
-    store.deposits[did]["total"] = data["total"]
-    store.deposits[did]["proof"] = message.text or "image"
+    did = await store.create_deposit(
+        uid, data["amount"], data["method"],
+        message.text or "image", data["total"]
+    )
     await state.clear()
     await message.answer(f"{EMOJI_TICK} Sent to admin. Wait for approval.", reply_markup=None, parse_mode="HTML")
     try:
@@ -376,13 +380,12 @@ async def admin_action(cb: CallbackQuery, store: Store):
         return await cb.answer("Not admin", show_alert=True)
     _, action, did = cb.data.split(":")
     did = int(did)
-    dep = store.get_deposit(did)
+    dep = await store.get_deposit(did)
     if not dep or dep["status"] != "pending":
         return await cb.answer("Already processed.")
     if action == "ok":
-        store.add_balance(dep["user_id"], dep["amount"])
-        await store.save_user(dep["user_id"])
-        store.set_deposit_status(did, "approved")
+        await store.add_balance(dep["user_id"], dep["amount"])
+        await store.set_deposit_status(did, "approved")
         await cb.answer("Approved")
         await cb.message.edit_text(cb.message.text + f"\n\n{EMOJI_TICK} Approved", reply_markup=None, parse_mode="HTML")
         try:
@@ -390,7 +393,7 @@ async def admin_action(cb: CallbackQuery, store: Store):
         except Exception:
             pass
     else:
-        store.set_deposit_status(did, "rejected")
+        await store.set_deposit_status(did, "rejected")
         await cb.answer("Rejected")
         await cb.message.edit_text(cb.message.text + f"\n\n{EMOJI_CROSS} Rejected", reply_markup=None, parse_mode="HTML")
 
