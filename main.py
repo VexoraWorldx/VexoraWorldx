@@ -3,11 +3,11 @@ from decimal import Decimal, ROUND_CEILING
 
 from aiogram import Bot, Dispatcher, Router, F
 from aiogram.client.default import DefaultBotProperties
-from aiogram.filters import CommandStart, Command
+from aiogram.filters import CommandStart
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.storage.memory import MemoryStorage
-from aiogram.types import Message, CallbackQuery
+from aiogram.types import Message, CallbackQuery, ReplyKeyboardRemove
 from aiogram.utils.chat_action import ChatActionSender
 
 from config import (
@@ -25,6 +25,7 @@ from ui import (
     welcome_text, progress_bar, number_text, otp_text,
     cancelled_text, deposit_methods_text,
     EMOJI_TICK, EMOJI_CROSS, EMOJI_COIN, EMOJI_SPARKLES,
+    EMOJI_CARD, EMOJI_KEY, EMOJI_DIAMOND,
 )
 
 router = Router()
@@ -48,13 +49,20 @@ async def start(message: Message, store: Store):
     store.users.setdefault(uid, {"balance": 0.0, "username": message.from_user.username or ""})
     await store.save_user(uid)
 
+    # পুরনো ReplyKeyboard থাকলে সরিয়ে ফেলা এবং নতুন ক্লিন কিপ্যাড সেট করা
+    try:
+        rm = await message.answer(".", reply_markup=ReplyKeyboardRemove())
+        await rm.delete()
+    except Exception:
+        pass
+
     await message.answer(
         welcome_text(message.from_user.first_name, store.get_balance(uid)),
         parse_mode="HTML",
     )
     await message.answer("\u200b", reply_markup=quick_keyboard())
 
-@router.message(F.text == "Balance")
+@router.message(F.text.in_({"Balance", "📊 Balance"}))
 @router.callback_query(F.data == "balance")
 async def balance(event, store: Store):
     uid = event.from_user.id
@@ -96,7 +104,7 @@ async def show_quantity_selector(msg_or_cb, store: Store):
     else:
         await msg_or_cb.answer(txt, reply_markup=quantity_kb(), parse_mode="HTML")
 
-@router.message(F.text == "Buy")
+@router.message(F.text.in_({"Buy", "🛒 Buy"}))
 async def buy_start_msg(message: Message, store: Store):
     await show_quantity_selector(message, store)
 
@@ -261,7 +269,7 @@ async def refresh_number_cb(cb: CallbackQuery):
 
 # ---------------- DEPOSIT ----------------
 
-@router.message(F.text == "Deposit")
+@router.message(F.text.in_({"Deposit", "💰 Deposit"}))
 @router.callback_query(F.data == "deposit")
 async def deposit_start(event, store: Store):
     txt = deposit_methods_text(store.settings["min_deposit"])
