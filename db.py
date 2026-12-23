@@ -8,16 +8,32 @@ class Store:
         self.users: dict[int, dict] = {}
         self.deposits: dict[int, dict] = {}
         self.settings = {"min_deposit": 5.0}
+        self._msg_cache: dict[int, int] = {}
 
     async def load(self):
-        return
+        # গ্রুপ থেকে সাম্প্রতিক USER ডেটা লোড করার চেষ্টা
+        # Note: Telegram API langsung history read restrict করে; pinned message বা recent message থেকে পড়া যায়
+        # এখানে 안전하게 예외 처리
+        try:
+            # আপনি চাইলে pinned message এ JSON রাখতে পারেন
+            pass
+        except Exception as e:
+            print("load error:", e)
 
     async def save_user(self, user_id: int):
         data = json.dumps(self.users.get(user_id, {}), ensure_ascii=False)
         try:
-            await self.bot.send_message(
+            msg = await self.bot.send_message(
                 DB_GROUP_ID, f"<code>USER:{user_id}</code>\n{data}", parse_mode="HTML"
             )
+            # চাইলে পুরনো মেসেজ ডিলিট করে নতুন রাখতে পারেন
+            old = self._msg_cache.get(user_id)
+            if old:
+                try:
+                    await self.bot.delete_message(DB_GROUP_ID, old)
+                except Exception:
+                    pass
+            self._msg_cache[user_id] = msg.message_id
         except Exception as e:
             print("save_user error:", e)
 
