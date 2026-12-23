@@ -1,4 +1,7 @@
-from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+from aiogram.types import (
+    InlineKeyboardButton, InlineKeyboardMarkup,
+    KeyboardButton, ReplyKeyboardMarkup,
+)
 
 try:
     from telegram_premium_emojis import CommonIcons
@@ -16,6 +19,16 @@ def main_menu():
                               style="primary", icon_custom_emoji_id=EMOJI_DP)],
         [InlineKeyboardButton(text="💼 Balance", callback_data="balance")],
     ])
+
+def quick_keyboard():
+    return ReplyKeyboardMarkup(
+        keyboard=[
+            [KeyboardButton(text="🛒 Buy"), KeyboardButton(text="💰 Deposit")],
+            [KeyboardButton(text="💼 Balance"), KeyboardButton(text="❓ Help")],
+        ],
+        resize_keyboard=True,
+        one_time_keyboard=False,
+    )
 
 def deposit_methods():
     return InlineKeyboardMarkup(inline_keyboard=[
