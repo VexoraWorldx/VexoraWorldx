@@ -21,6 +21,11 @@ from keyboard import (
     number_actions_kb, otp_only_kb, loading_cancel_kb,
     deposit_methods, admin_deposit_kb,
 )
+from ui import (
+    welcome_text, progress_bar, number_text, otp_text,
+    cancelled_text, deposit_methods_text,
+    EMOJI_TICK, EMOJI_CROSS, EMOJI_COIN, EMOJI_SPARKLES,
+)
 
 router = Router()
 
@@ -44,37 +49,23 @@ async def start(message: Message, store: Store):
     await store.save_user(uid)
 
     await message.answer(
-        f"Welcome, <b>{message.from_user.first_name}</b>\n"
-        f"Balance: <b>{store.get_balance(uid):.2f}$</b>",
-        reply_markup=main_menu(),
+        welcome_text(message.from_user.first_name, store.get_balance(uid)),
         parse_mode="HTML",
     )
-    # Persistent keyboard silently activate with zero-width space
     await message.answer("\u200b", reply_markup=quick_keyboard())
 
 @router.message(F.text == "Balance")
 @router.callback_query(F.data == "balance")
 async def balance(event, store: Store):
     uid = event.from_user.id
-    txt = f"Balance: <b>{store.get_balance(uid):.2f}$</b>"
+    txt = f"{EMOJI_COIN} Balance: <b>{store.get_balance(uid):.2f}$</b>"
     if isinstance(event, CallbackQuery):
         await event.answer()
-        await event.message.edit_text(txt, reply_markup=main_menu(), parse_mode="HTML")
+        await event.message.edit_text(txt, reply_markup=None, parse_mode="HTML")
     else:
         await event.answer(txt, parse_mode="HTML")
 
-@router.message(F.text == "Help")
-async def help_msg(message: Message):
-    await message.answer(
-        "Help\n"
-        "Buy - purchase China numbers\n"
-        "Deposit - add balance\n"
-        "Balance - check balance\n"
-        "Tap number/OTP button to copy.",
-        reply_markup=quick_keyboard(),
-    )
-
-# ---------------- BUY FLOW ----------------
+# ---------------- BUY ----------------
 
 async def show_quantity_selector(msg_or_cb, store: Store):
     panels = await numbers_api.get_panels("tg")
@@ -96,8 +87,8 @@ async def show_quantity_selector(msg_or_cb, store: Store):
     unit_price = markup_price(chosen["price"])
 
     txt = (
-        f"China Number\n"
-        f"Unit price: <b>{fmt_usd(unit_price)}</b>\n"
+        f"{EMOJI_SPARKLES} <b>China Number</b>\n"
+        f"{EMOJI_COIN} Unit price: <b>{fmt_usd(unit_price)}</b>\n\n"
         f"Select quantity:"
     )
     if isinstance(msg_or_cb, CallbackQuery):
@@ -132,11 +123,11 @@ async def qty_selected(cb: CallbackQuery, store: Store):
 
     if not store.sub_balance(uid, total_cost):
         return await cb.message.edit_text(
-            f"Insufficient balance. Need {fmt_usd(total_cost)}.",
-            reply_markup=None,
+            f"{EMOJI_CROSS} Insufficient balance. Need {fmt_usd(total_cost)}.",
+            reply_markup=None, parse_mode="HTML",
         )
 
-    await cb.message.edit_text(f"Buying {qty} number(s)...", reply_markup=None)
+    await cb.message.edit_text(f"{EMOJI_SPARKLES} Buying {qty} number(s)...", parse_mode="HTML")
 
     bought_ids = []
     async with ChatActionSender.typing(bot=cb.bot, chat_id=cb.message.chat.id):
@@ -145,7 +136,7 @@ async def qty_selected(cb: CallbackQuery, store: Store):
             if not res.get("ok"):
                 store.add_balance(uid, round(unit_price * (qty - i), 2))
                 if not bought_ids:
-                    return await cb.message.edit_text(f"Failed: {res.get('message', 'unknown')}", reply_markup=None)
+                    return await cb.message.edit_text(f"{EMOJI_CROSS} Failed: {res.get('message', 'unknown')}", reply_markup=None)
                 break
             nid = res["number"]["id"]
             bought_ids.append(nid)
@@ -156,16 +147,17 @@ async def qty_selected(cb: CallbackQuery, store: Store):
 
 async def poll_single_number(bot, chat_message, uid, nid, idx, total, unit_price, store: Store):
     num_msg = await chat_message.answer(
-        f"Number {idx}/{total}: searching...",
+        f"{EMOJI_COIN} Number {idx}/{total}: searching...",
         reply_markup=loading_cancel_kb(nid),
+        parse_mode="HTML",
     )
 
     for step in range(1, 11):
-        bar = "█" * step + "░" * (10 - step)
         try:
             await num_msg.edit_text(
-                f"Number {idx}/{total}: searching\n[{bar}] {step*10}%",
+                f"{EMOJI_COIN} Number {idx}/{total}: searching\n[{progress_bar(step, 10)}] {step*10}%",
                 reply_markup=loading_cancel_kb(nid),
+                parse_mode="HTML",
             )
         except Exception:
             pass
@@ -186,7 +178,7 @@ async def poll_single_number(bot, chat_message, uid, nid, idx, total, unit_price
 
             if otp_code:
                 await num_msg.edit_text(
-                    f"OTP : <b>{otp_code}</b>",
+                    otp_text(otp_code),
                     parse_mode="HTML",
                     reply_markup=otp_only_kb(otp_code),
                 )
@@ -202,7 +194,7 @@ async def poll_single_number(bot, chat_message, uid, nid, idx, total, unit_price
                 return
             else:
                 await num_msg.edit_text(
-                    f"Number : <b>{phone}</b>",
+                    number_text(phone),
                     parse_mode="HTML",
                     reply_markup=number_actions_kb(phone, nid),
                 )
@@ -210,10 +202,10 @@ async def poll_single_number(bot, chat_message, uid, nid, idx, total, unit_price
         elif status in ("no_stock", "failed", "expired", "cancelled"):
             price = store.users.get(uid, {}).get(f"price_{nid}", unit_price)
             store.add_balance(uid, price)
-            await num_msg.edit_text(f"{status} - refunded {fmt_usd(price)}.", reply_markup=None)
+            await num_msg.edit_text(f"{EMOJI_CROSS} {status} - refunded {fmt_usd(price)}.", reply_markup=None, parse_mode="HTML")
             return
 
-    await num_msg.edit_text("Timed out.", reply_markup=None)
+    await num_msg.edit_text(f"{EMOJI_CROSS} Timed out.", reply_markup=None, parse_mode="HTML")
 
 # ---------------- COPY / CANCEL / REFRESH ----------------
 
@@ -234,8 +226,8 @@ async def cancel_number_cb(cb: CallbackQuery, store: Store):
         if refunded:
             store.add_balance(uid, refunded)
         await cb.message.edit_text(
-            f"Cancelled. Refunded: {fmt_usd(refunded)}",
-            reply_markup=None,   # <-- এখানে আর main_menu() বসবে না
+            cancelled_text(refunded),
+            reply_markup=None, parse_mode="HTML",
         )
     else:
         await cb.answer("Cannot cancel.", show_alert=True)
@@ -246,7 +238,7 @@ async def refresh_number_cb(cb: CallbackQuery):
     await cb.answer("Refreshing...")
     st = await numbers_api.get_number(nid)
     if not st.get("ok"):
-        return await cb.message.edit_text("Expired or not found.", reply_markup=None)
+        return await cb.message.edit_text(f"{EMOJI_CROSS} Expired or not found.", reply_markup=None, parse_mode="HTML")
     n = st["number"]
     phone = str(n.get("phone", "")).replace("+", "")
     otp_list = n.get("otp") or []
@@ -254,13 +246,13 @@ async def refresh_number_cb(cb: CallbackQuery):
 
     if otp_code:
         await cb.message.edit_text(
-            f"OTP : <b>{otp_code}</b>",
+            otp_text(otp_code),
             parse_mode="HTML",
             reply_markup=otp_only_kb(otp_code),
         )
     elif phone:
         await cb.message.edit_text(
-            f"Number : <b>{phone}</b>",
+            number_text(phone),
             parse_mode="HTML",
             reply_markup=number_actions_kb(phone, nid),
         )
@@ -272,19 +264,19 @@ async def refresh_number_cb(cb: CallbackQuery):
 @router.message(F.text == "Deposit")
 @router.callback_query(F.data == "deposit")
 async def deposit_start(event, store: Store):
-    txt = f"Choose deposit method\nMinimum: ${store.settings['min_deposit']:.2f}"
+    txt = deposit_methods_text(store.settings["min_deposit"])
     if isinstance(event, CallbackQuery):
         await event.answer()
-        await event.message.edit_text(txt, reply_markup=deposit_methods())
+        await event.message.edit_text(txt, reply_markup=deposit_methods(), parse_mode="HTML")
     else:
-        await event.answer(txt, reply_markup=deposit_methods())
+        await event.answer(txt, reply_markup=deposit_methods(), parse_mode="HTML")
 
 @router.callback_query(F.data.startswith("dp:"))
 async def deposit_method(cb: CallbackQuery, state: FSMContext, store: Store):
     method = cb.data.split(":")[1]
     await state.update_data(method=method)
     await state.set_state(Deposit.amount)
-    await cb.message.edit_text(f"Method: {method}\nEnter amount:", parse_mode="HTML")
+    await cb.message.edit_text(f"{EMOJI_COIN} Method: <b>{method}</b>\nEnter amount:", parse_mode="HTML")
 
 @router.message(Deposit.amount)
 async def deposit_amount(message: Message, state: FSMContext, store: Store):
@@ -305,7 +297,7 @@ async def deposit_amount(message: Message, state: FSMContext, store: Store):
         else f"BEP20: <code>{BEP20_ADDRESS}</code>"
     )
     await message.answer(
-        f"Send <b>${total:.2f}</b> to:\n{pay_info}\n"
+        f"{EMOJI_CARD} Send <b>${total:.2f}</b> to:\n{pay_info}\n"
         f"(Deposit ${amount:.2f} + Fee ${fee:.2f})\n\n"
         f"Send proof (screenshot / txid):",
         parse_mode="HTML",
@@ -319,11 +311,11 @@ async def deposit_proof(message: Message, state: FSMContext, store: Store):
     store.deposits[did]["total"] = data["total"]
     store.deposits[did]["proof"] = message.text or "image"
     await state.clear()
-    await message.answer("Sent to admin. Wait for approval.", reply_markup=None)
+    await message.answer(f"{EMOJI_TICK} Sent to admin. Wait for approval.", reply_markup=None, parse_mode="HTML")
     try:
         await message.bot.send_message(
             ADMIN_ID,
-            f"Deposit request\nUser: <code>{uid}</code>\nMethod: {data['method']}\n"
+            f"{EMOJI_DIAMOND} Deposit request\nUser: <code>{uid}</code>\nMethod: {data['method']}\n"
             f"Amount: ${data['amount']:.2f}\nTotal: ${data['total']:.2f}\n"
             f"Proof: {message.text or 'image'}",
             parse_mode="HTML", reply_markup=admin_deposit_kb(did),
@@ -352,26 +344,15 @@ async def admin_action(cb: CallbackQuery, store: Store):
         await store.save_user(dep["user_id"])
         store.set_deposit_status(did, "approved")
         await cb.answer("Approved")
-        await cb.message.edit_text(cb.message.text + "\n\nApproved", reply_markup=None)
+        await cb.message.edit_text(cb.message.text + f"\n\n{EMOJI_TICK} Approved", reply_markup=None, parse_mode="HTML")
         try:
-            await cb.bot.send_message(dep["user_id"], f"Deposit approved: ${dep['amount']:.2f} added.")
+            await cb.bot.send_message(dep["user_id"], f"{EMOJI_TICK} Deposit approved: ${dep['amount']:.2f} added.", parse_mode="HTML")
         except Exception:
             pass
     else:
         store.set_deposit_status(did, "rejected")
         await cb.answer("Rejected")
-        await cb.message.edit_text(cb.message.text + "\n\nRejected", reply_markup=None)
-
-@router.message(Command("setmin"))
-async def set_min(message: Message, store: Store):
-    if message.from_user.id != ADMIN_ID:
-        return
-    try:
-        v = float(message.text.split()[1])
-        store.set_min_deposit(v)
-        await message.answer(f"Minimum deposit set to ${v:.2f}")
-    except Exception:
-        await message.answer("Usage: /setmin 3")
+        await cb.message.edit_text(cb.message.text + f"\n\n{EMOJI_CROSS} Rejected", reply_markup=None, parse_mode="HTML")
 
 # ---------------- DUMMY HTTP SERVER ----------------
 
