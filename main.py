@@ -3,7 +3,7 @@ from decimal import Decimal, ROUND_CEILING
 
 from aiogram import Bot, Dispatcher, Router, F
 from aiogram.client.default import DefaultBotProperties
-from aiogram.filters import CommandStart
+from aiogram.filters import CommandStart, Command
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.storage.memory import MemoryStorage
@@ -17,15 +17,19 @@ from config import (
 from db import Store
 import numbers_api
 from keyboard import (
-    main_menu, quick_keyboard, quantity_kb,
+    main_menu, quick_keyboard, admin_reply_keyboard, quantity_kb,
     number_actions_kb, otp_only_kb, loading_cancel_kb,
     deposit_methods, admin_deposit_kb,
+    admin_panel_kb, admin_back_kb,
 )
 from ui import (
     welcome_text, progress_bar, number_text, otp_text,
     cancelled_text, deposit_methods_text,
     deposit_amount_prompt, deposit_payment_details,
     deposit_sent_text, deposit_admin_text,
+    admin_panel_text, admin_add_prompt, admin_deduct_prompt,
+    admin_lookup_prompt, admin_user_info, admin_balance_changed,
+    admin_deposit_with_photo_caption,
     EMOJI_TICK, EMOJI_CROSS, EMOJI_SPARKLES,
     EMOJI_CARD, EMOJI_KEY, WALLET, BINANCE,
 )
@@ -39,9 +43,18 @@ def markup_price(api_price: float) -> float:
 def fmt_usd(v: float) -> str:
     return f"${v:.2f}"
 
+def is_admin(uid: int) -> bool:
+    return uid == ADMIN_ID
+
 class Deposit(StatesGroup):
     amount = State()
     proof = State()
+
+class AdminStates(StatesGroup):
+    add_input = State()
+    deduct_input = State()
+    lookup_input = State()
+    broadcast_input = State()
 
 # ---------------- START ----------------
 
@@ -64,7 +77,7 @@ async def start(message: Message, store: Store):
     )
     await message.answer("Menu:", reply_markup=quick_keyboard())
 
-# ---------------- REPLY KEYBOARD BUTTONS ----------------
+# ---------------- USER REPLY KEYBOARD ----------------
 
 @router.message(F.text == "Buy Number")
 async def buy_start_msg(message: Message, store: Store):
@@ -89,7 +102,7 @@ async def profile_msg(message: Message, store: Store):
         parse_mode="HTML",
     )
 
-# ---------------- BALANCE (INLINE) ----------------
+# ---------------- BALANCE ----------------
 
 @router.callback_query(F.data == "balance")
 async def balance_cb(cb: CallbackQuery, store: Store):
@@ -359,19 +372,39 @@ async def deposit_amount(message: Message, state: FSMContext, store: Store):
 async def deposit_proof(message: Message, state: FSMContext, store: Store):
     data = await state.get_data()
     uid = message.from_user.id
-    proof = message.text or "image"
+
+    if message.photo:
+        proof = message.photo[-1].file_id
+        proof_caption = message.caption or "photo"
+    else:
+        proof = message.text or "image"
+        proof_caption = proof
+
     did = await store.create_deposit(
         uid, data["amount"], data["method"], proof, data["total"]
     )
     await state.clear()
     await message.answer(deposit_sent_text(), parse_mode="HTML")
+
+    caption = admin_deposit_with_photo_caption(
+        uid, data["method"], data["amount"], data["total"], proof_caption
+    )
     try:
-        await message.bot.send_message(
-            ADMIN_ID,
-            deposit_admin_text(uid, data["method"], data["amount"], data["total"], proof),
-            parse_mode="HTML",
-            reply_markup=admin_deposit_kb(did),
-        )
+        if message.photo:
+            await message.bot.send_photo(
+                ADMIN_ID,
+                photo=message.photo[-1].file_id,
+                caption=caption,
+                parse_mode="HTML",
+                reply_markup=admin_deposit_kb(did),
+            )
+        else:
+            await message.bot.send_message(
+                ADMIN_ID,
+                caption,
+                parse_mode="HTML",
+                reply_markup=admin_deposit_kb(did),
+            )
     except Exception as e:
         print("admin notify error:", e)
 
@@ -382,17 +415,234 @@ async def back(cb: CallbackQuery):
 
 # ---------------- ADMIN ----------------
 
+@router.message(Command("admin"))
+async def cmd_admin(message: Message):
+    if not is_admin(message.from_user.id):
+        return
+    await message.answer(
+        "Admin Dashboard — use the buttons below:",
+        reply_markup=admin_reply_keyboard(),
+    )
+    await message.answer(
+        admin_panel_text(),
+        parse_mode="HTML",
+        reply_markup=admin_panel_kb(),
+    )
+
+@router.message(F.text == "Add Balance")
+async def adm_rk_add(message: Message, state: FSMContext):
+    if not is_admin(message.from_user.id):
+        return
+    await state.set_state(AdminStates.add_input)
+    await message.answer(admin_add_prompt(), parse_mode="HTML")
+
+@router.message(F.text == "Deduct Balance")
+async def adm_rk_deduct(message: Message, state: FSMContext):
+    if not is_admin(message.from_user.id):
+        return
+    await state.set_state(AdminStates.deduct_input)
+    await message.answer(admin_deduct_prompt(), parse_mode="HTML")
+
+@router.message(F.text == "Pending Deposits")
+async def adm_rk_pending(message: Message, store: Store):
+    if not is_admin(message.from_user.id):
+        return
+    async with store.pool.acquire() as conn:
+        rows = await conn.fetch("SELECT * FROM deposits WHERE status='pending' ORDER BY id DESC LIMIT 20")
+    if not rows:
+        return await message.answer("No pending deposits.")
+    for r in rows:
+        dep = dict(r)
+        caption = admin_deposit_with_photo_caption(
+            dep["user_id"], dep["method"],
+            float(dep["amount"]), float(dep["total"]), dep["proof"]
+        )
+        await message.bot.send_message(
+            message.from_user.id, caption,
+            parse_mode="HTML", reply_markup=admin_deposit_kb(dep["id"]),
+        )
+
+@router.message(F.text == "Stats")
+async def adm_rk_stats(message: Message, store: Store):
+    if not is_admin(message.from_user.id):
+        return
+    async with store.pool.acquire() as conn:
+        u = await conn.fetchval("SELECT COUNT(*) FROM users")
+        p = await conn.fetchval("SELECT COUNT(*) FROM deposits WHERE status='pending'")
+        a = await conn.fetchval("SELECT COALESCE(SUM(balance),0) FROM users")
+    await message.answer(
+        f"{EMOJI_CARD} <b>Stats</b>\n"
+        f"Users: <b>{u}</b>\n"
+        f"Pending: <b>{p}</b>\n"
+        f"Total balance: <b>${float(a):.2f}</b>",
+        parse_mode="HTML",
+    )
+
+@router.message(F.text == "Broadcast")
+async def adm_rk_broadcast(message: Message, state: FSMContext):
+    if not is_admin(message.from_user.id):
+        return
+    await state.set_state(AdminStates.broadcast_input)
+    await message.answer("Send the broadcast message text:")
+
+@router.message(F.text == "User Lookup")
+async def adm_rk_lookup(message: Message, state: FSMContext):
+    if not is_admin(message.from_user.id):
+        return
+    await state.set_state(AdminStates.lookup_input)
+    await message.answer(admin_lookup_prompt(), parse_mode="HTML")
+
+@router.message(F.text == "Back")
+async def adm_rk_back(message: Message, state: FSMContext):
+    if not is_admin(message.from_user.id):
+        return
+    await state.clear()
+    await message.answer("Back to user menu.", reply_markup=quick_keyboard())
+
+@router.message(AdminStates.add_input)
+async def adm_add_input(message: Message, state: FSMContext, store: Store):
+    if not is_admin(message.from_user.id):
+        return
+    parts = message.text.split()
+    if len(parts) != 2:
+        return await message.answer("Invalid. Send: user_id amount")
+    try:
+        uid, amt = int(parts[0]), float(parts[1])
+    except ValueError:
+        return await message.answer("Invalid numbers.")
+    await store.add_balance(uid, amt)
+    new_bal = await store.get_balance(uid)
+    await state.clear()
+    await message.answer(
+        admin_balance_changed(uid, amt, new_bal, True),
+        parse_mode="HTML", reply_markup=admin_reply_keyboard(),
+    )
+
+@router.message(AdminStates.deduct_input)
+async def adm_deduct_input(message: Message, state: FSMContext, store: Store):
+    if not is_admin(message.from_user.id):
+        return
+    parts = message.text.split()
+    if len(parts) != 2:
+        return await message.answer("Invalid. Send: user_id amount")
+    try:
+        uid, amt = int(parts[0]), float(parts[1])
+    except ValueError:
+        return await message.answer("Invalid numbers.")
+    bal = await store.get_balance(uid)
+    if bal < amt:
+        return await message.answer(f"Insufficient: user has ${bal:.2f}")
+    await store.add_balance(uid, -amt)
+    new_bal = await store.get_balance(uid)
+    await state.clear()
+    await message.answer(
+        admin_balance_changed(uid, amt, new_bal, False),
+        parse_mode="HTML", reply_markup=admin_reply_keyboard(),
+    )
+
+@router.message(AdminStates.lookup_input)
+async def adm_lookup_input(message: Message, state: FSMContext, store: Store):
+    if not is_admin(message.from_user.id):
+        return
+    try:
+        uid = int(message.text.strip())
+    except ValueError:
+        return await message.answer("Invalid user ID.")
+    bal = await store.get_balance(uid)
+    await state.clear()
+    await message.answer(
+        admin_user_info(uid, bal),
+        parse_mode="HTML", reply_markup=admin_reply_keyboard(),
+    )
+
+@router.message(AdminStates.broadcast_input)
+async def adm_broadcast_text(message: Message, state: FSMContext, store: Store):
+    if not is_admin(message.from_user.id):
+        return
+    text = message.text or ""
+    await state.clear()
+    async with store.pool.acquire() as conn:
+        rows = await conn.fetch("SELECT user_id FROM users")
+    sent = 0
+    for r in rows:
+        try:
+            await message.bot.send_message(r["user_id"], text)
+            sent += 1
+        except Exception:
+            pass
+    await message.answer(
+        f"Broadcast sent to {sent} user(s).",
+        reply_markup=admin_reply_keyboard(),
+    )
+
 @router.callback_query(F.data.startswith("adm:"))
 async def admin_action(cb: CallbackQuery, store: Store):
-    if cb.from_user.id != ADMIN_ID:
+    if not is_admin(cb.from_user.id):
         return await cb.answer("Not admin", show_alert=True)
-    _, action, did = cb.data.split(":")
-    did = int(did)
+
+    if cb.data == "adm:panel":
+        await cb.answer()
+        return await cb.message.edit_text(
+            admin_panel_text(), parse_mode="HTML", reply_markup=admin_panel_kb()
+        )
+
+    if cb.data == "adm:add":
+        await cb.answer()
+        await cb.message.answer(admin_add_prompt(), parse_mode="HTML")
+        return
+
+    if cb.data == "adm:deduct":
+        await cb.answer()
+        await cb.message.answer(admin_deduct_prompt(), parse_mode="HTML")
+        return
+
+    if cb.data == "adm:lookup":
+        await cb.answer()
+        await cb.message.answer(admin_lookup_prompt(), parse_mode="HTML")
+        return
+
+    if cb.data == "adm:pending":
+        await cb.answer()
+        async with store.pool.acquire() as conn:
+            rows = await conn.fetch("SELECT * FROM deposits WHERE status='pending' ORDER BY id DESC LIMIT 20")
+        if not rows:
+            return await cb.message.answer("No pending deposits.")
+        for r in rows:
+            dep = dict(r)
+            caption = admin_deposit_with_photo_caption(
+                dep["user_id"], dep["method"],
+                float(dep["amount"]), float(dep["total"]), dep["proof"]
+            )
+            await cb.bot.send_message(
+                cb.from_user.id, caption,
+                parse_mode="HTML", reply_markup=admin_deposit_kb(dep["id"]),
+            )
+        return
+
+    if cb.data == "adm:stats":
+        await cb.answer()
+        async with store.pool.acquire() as conn:
+            u = await conn.fetchval("SELECT COUNT(*) FROM users")
+            p = await conn.fetchval("SELECT COUNT(*) FROM deposits WHERE status='pending'")
+            a = await conn.fetchval("SELECT COALESCE(SUM(balance),0) FROM users")
+        return await cb.message.answer(
+            f"{EMOJI_CARD} <b>Stats</b>\nUsers: <b>{u}</b>\nPending: <b>{p}</b>\nTotal balance: <b>${float(a):.2f}</b>",
+            parse_mode="HTML",
+        )
+
+    # Approve / Reject deposit
+    try:
+        _, action, did_s = cb.data.split(":")
+        did = int(did_s)
+    except Exception:
+        return await cb.answer("Invalid action.")
+
     dep = await store.get_deposit(did)
     if not dep or dep["status"] != "pending":
         return await cb.answer("Already processed.")
+
     if action == "ok":
-        await store.add_balance(dep["user_id"], dep["amount"])
+        await store.add_balance(dep["user_id"], float(dep["amount"]))
         await store.set_deposit_status(did, "approved")
         await cb.answer("Approved")
         await cb.message.edit_text(
@@ -402,7 +652,7 @@ async def admin_action(cb: CallbackQuery, store: Store):
         try:
             await cb.bot.send_message(
                 dep["user_id"],
-                f"{EMOJI_TICK} Deposit approved: ${dep['amount']:.2f} added.",
+                f"{EMOJI_TICK} Deposit approved: ${float(dep['amount']):.2f} added.",
                 parse_mode="HTML",
             )
         except Exception:
