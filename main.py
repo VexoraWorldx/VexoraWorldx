@@ -270,7 +270,9 @@ async def poll_single_number(bot, chat_message, uid, nid, idx, total, unit_price
 
 @router.callback_query(F.data.startswith("copy:"))
 async def copy_value(cb: CallbackQuery):
-    value = cb.data.split(":", 1)[1]
+    value = cb.data[len("copy:"):]
+    if ":" in value and len(value) > 30:
+        return await cb.answer("Invalid data", show_alert=True)
     await cb.answer(f"Copied: {value}", show_alert=True)
 
 @router.callback_query(F.data.startswith("cancel:"))
