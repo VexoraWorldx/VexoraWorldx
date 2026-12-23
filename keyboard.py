@@ -1,4 +1,7 @@
-from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, KeyboardButton, ReplyKeyboardMarkup
+from aiogram.types import (
+    InlineKeyboardButton, InlineKeyboardMarkup,
+    KeyboardButton, ReplyKeyboardMarkup,
+)
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from ui import EMOJI_IDS
 
@@ -18,10 +21,12 @@ def main_menu() -> InlineKeyboardMarkup:
     return b.as_markup()
 
 def quick_keyboard() -> ReplyKeyboardMarkup:
+    # ReplyKeyboard-এ style/icon_custom_emoji_id সাপোর্ট করে না,
+    # তাই বাটনের টেক্সটেই ইমোজি দেওয়া হলো যাতে দেখতে সুন্দর লাগে।
     return ReplyKeyboardMarkup(
         keyboard=[
-            [KeyboardButton(text="Buy"), KeyboardButton(text="Deposit")],
-            [KeyboardButton(text="Balance")],
+            [KeyboardButton(text="🛒 Buy"), KeyboardButton(text="💰 Deposit")],
+            [KeyboardButton(text="📊 Balance")],
         ],
         resize_keyboard=True,
         one_time_keyboard=False,
