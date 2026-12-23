@@ -20,18 +20,17 @@ from keyboard import (
     main_menu, quick_keyboard, admin_reply_keyboard, quantity_kb,
     number_actions_kb, otp_only_kb, loading_cancel_kb,
     deposit_methods, admin_deposit_kb,
-    admin_panel_kb, admin_back_kb,
 )
 from ui import (
     welcome_text, progress_bar, number_text, otp_text,
     cancelled_text, deposit_methods_text,
     deposit_amount_prompt, deposit_payment_details,
-    deposit_sent_text, deposit_admin_text,
-    admin_panel_text, admin_add_prompt, admin_deduct_prompt,
+    deposit_sent_text,
+    admin_add_prompt, admin_deduct_prompt,
     admin_lookup_prompt, admin_user_info, admin_balance_changed,
     admin_deposit_with_photo_caption,
     EMOJI_TICK, EMOJI_CROSS, EMOJI_SPARKLES,
-    EMOJI_CARD, EMOJI_KEY, WALLET, BINANCE,
+    EMOJI_CARD, EMOJI_KEY, WALLET, BINANCE, EMOJI_CROWN,
 )
 
 router = Router()
@@ -420,13 +419,10 @@ async def cmd_admin(message: Message):
     if not is_admin(message.from_user.id):
         return
     await message.answer(
-        "Admin Dashboard — use the buttons below:",
-        reply_markup=admin_reply_keyboard(),
-    )
-    await message.answer(
-        admin_panel_text(),
+        f"<blockquote>{EMOJI_CROWN} <b>Admin Dashboard</b></blockquote>\n"
+        f"Use the buttons below to manage the bot.",
         parse_mode="HTML",
-        reply_markup=admin_panel_kb(),
+        reply_markup=admin_reply_keyboard(),
     )
 
 @router.message(F.text == "Add Balance")
@@ -580,57 +576,6 @@ async def admin_action(cb: CallbackQuery, store: Store):
     if not is_admin(cb.from_user.id):
         return await cb.answer("Not admin", show_alert=True)
 
-    if cb.data == "adm:panel":
-        await cb.answer()
-        return await cb.message.edit_text(
-            admin_panel_text(), parse_mode="HTML", reply_markup=admin_panel_kb()
-        )
-
-    if cb.data == "adm:add":
-        await cb.answer()
-        await cb.message.answer(admin_add_prompt(), parse_mode="HTML")
-        return
-
-    if cb.data == "adm:deduct":
-        await cb.answer()
-        await cb.message.answer(admin_deduct_prompt(), parse_mode="HTML")
-        return
-
-    if cb.data == "adm:lookup":
-        await cb.answer()
-        await cb.message.answer(admin_lookup_prompt(), parse_mode="HTML")
-        return
-
-    if cb.data == "adm:pending":
-        await cb.answer()
-        async with store.pool.acquire() as conn:
-            rows = await conn.fetch("SELECT * FROM deposits WHERE status='pending' ORDER BY id DESC LIMIT 20")
-        if not rows:
-            return await cb.message.answer("No pending deposits.")
-        for r in rows:
-            dep = dict(r)
-            caption = admin_deposit_with_photo_caption(
-                dep["user_id"], dep["method"],
-                float(dep["amount"]), float(dep["total"]), dep["proof"]
-            )
-            await cb.bot.send_message(
-                cb.from_user.id, caption,
-                parse_mode="HTML", reply_markup=admin_deposit_kb(dep["id"]),
-            )
-        return
-
-    if cb.data == "adm:stats":
-        await cb.answer()
-        async with store.pool.acquire() as conn:
-            u = await conn.fetchval("SELECT COUNT(*) FROM users")
-            p = await conn.fetchval("SELECT COUNT(*) FROM deposits WHERE status='pending'")
-            a = await conn.fetchval("SELECT COALESCE(SUM(balance),0) FROM users")
-        return await cb.message.answer(
-            f"{EMOJI_CARD} <b>Stats</b>\nUsers: <b>{u}</b>\nPending: <b>{p}</b>\nTotal balance: <b>${float(a):.2f}</b>",
-            parse_mode="HTML",
-        )
-
-    # Approve / Reject deposit
     try:
         _, action, did_s = cb.data.split(":")
         did = int(did_s)
