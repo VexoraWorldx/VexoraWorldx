@@ -26,7 +26,6 @@ EMOJI_IDS = {
     "celebration": "5436040291507247633",
     "crown": "5467406098367521267",
     "energy": "5431449001532594346",
-    # Custom IDs you provided
     "binance": "5454205576512818013",
     "bep20": "5832577678300943429",
 }
@@ -39,8 +38,8 @@ _FALLBACK = {
     "sparkles": "✨", "fire": "🔥", "star": "⭐️",
     "key": "🔑", "trophy": "🏆", "celebration": "🎉", "crown": "👑",
     "energy": "⚡️",
-    "binance": "🟡",   # fallback color icon
-    "bep20": "🟣",     # fallback color icon
+    "binance": "🟡",
+    "bep20": "🟣",
 }
 
 def tg(name: str) -> str:
@@ -74,10 +73,10 @@ EMOJI_BINANCE = tg("binance")
 EMOJI_BEP20 = tg("bep20")
 
 WALLET = EMOJI_CARD
-BINANCE = f"{EMOJI_BINANCE}"
-BEP20 = f"{EMOJI_BEP20}"
+BINANCE = EMOJI_BINANCE
+BEP20 = EMOJI_BEP20
 
-# Backward compatibility if main.py still uses old names
+# Backward compatibility
 EMOJI_COIN = WALLET
 EMOJI_DIAMOND = BINANCE
 
@@ -147,4 +146,49 @@ def deposit_admin_text(uid: int, method: str, amount: float, total: float, proof
         f"Amount: <b>${amount:.2f}</b>\n"
         f"Total: <b>${total:.2f}</b>\n"
         f"Proof: <code>{proof}</code>"
+    )
+
+# ---------------- ADMIN UI ----------------
+
+def admin_panel_text() -> str:
+    return (
+        f"{EMOJI_CROWN} <b>Admin Dashboard</b>\n\n"
+        f"Choose an action below or use the bottom keyboard."
+    )
+
+def admin_add_prompt() -> str:
+    return "Send: <code>user_id amount</code>\nExample: <code>123456789 10</code>"
+
+def admin_deduct_prompt() -> str:
+    return "Send: <code>user_id amount</code> to deduct.\nExample: <code>123456789 5</code>"
+
+def admin_lookup_prompt() -> str:
+    return "Send the user ID to view details."
+
+def admin_user_info(uid: int, balance: float) -> str:
+    return (
+        f"{EMOJI_USER} <b>User Info</b>\n"
+        f"ID: <code>{uid}</code>\n"
+        f"{WALLET} Balance: <b>{balance:.2f}$</b>"
+    )
+
+def admin_balance_changed(uid: int, amount: float, new_bal: float, added: bool) -> str:
+    verb = "added to" if added else "deducted from"
+    sign = "+" if added else "-"
+    return (
+        f"{EMOJI_TICK} <b>{sign}${abs(amount):.2f}</b> {verb} user <code>{uid}</code>\n"
+        f"New balance: <b>${new_bal:.2f}</b>"
+    )
+
+def admin_deposit_with_photo_caption(uid: int, method: str, amount: float,
+                                      total: float, proof_caption: str) -> str:
+    icon = EMOJI_BINANCE if method == "binance" else EMOJI_BEP20
+    label = "Binance" if method == "binance" else "BEP-20"
+    return (
+        f"<blockquote>{icon} <b>New Deposit Request</b></blockquote>\n"
+        f"{EMOJI_USER} User: <code>{uid}</code>\n"
+        f"{WALLET} Method: <b>{label}</b>\n"
+        f"Amount: <b>${amount:.2f}</b>\n"
+        f"Total: <b>${total:.2f}</b>\n"
+        f"Proof: <code>{proof_caption}</code>"
     )
