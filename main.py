@@ -264,6 +264,7 @@ async def poll_single_number(bot, chat_message, uid, nid, idx, total, unit_price
         if phone or status in ("ready", "otp_received"):
             if not phone:
                 continue
+
             if otp_code:
                 await num_msg.edit_text(
                     otp_text(otp_code),
@@ -280,13 +281,17 @@ async def poll_single_number(bot, chat_message, uid, nid, idx, total, unit_price
                 except Exception:
                     pass
                 return
-            else:
-                await num_msg.edit_text(
-                    number_text(phone),
-                    parse_mode="HTML",
-                    reply_markup=number_actions_kb(phone, nid),
-                )
-                return
+
+            await num_msg.edit_text(
+                number_text(phone),
+                parse_mode="HTML",
+                reply_markup=number_actions_kb(phone, nid),
+            )
+
+            asyncio.create_task(
+                wait_for_otp(bot, num_msg, uid, nid, phone, unit_price)
+            )
+            return
 
         if status in ("no_stock", "failed", "expired", "cancelled"):
             await store.add_balance(uid, unit_price)
@@ -301,6 +306,44 @@ async def poll_single_number(bot, chat_message, uid, nid, idx, total, unit_price
         f"{EMOJI_CROSS} Timed out — refunded {fmt_usd(unit_price)}.",
         reply_markup=None, parse_mode="HTML",
     )
+
+
+async def wait_for_otp(bot, num_msg, uid, nid, phone, unit_price):
+    """নাম্বার আসার পরেও ব্যাকগ্রাউন্ডে OTP-এর জন্য অপেক্ষা করে,
+    OTP এলে একই মেসেজ এডিট করে OTP দেখায়।
+    প্রায় ২০ মিনিট (১২০০ সেকেন্ড) ধরে প্রতি ২.৫ সেকেন্ডে চেক করে।"""
+    checks = int(20 * 60 / 2.5)  # 480
+    for _ in range(checks):
+        await asyncio.sleep(2.5)
+        try:
+            st = await numbers_api.get_number(nid)
+        except Exception:
+            continue
+        if not st.get("ok"):
+            continue
+        n = st.get("number") or {}
+        otp_list = n.get("otp") or []
+        otp_code = otp_list[0].get("code") if otp_list else None
+
+        if otp_code:
+            try:
+                await num_msg.edit_text(
+                    otp_text(otp_code),
+                    parse_mode="HTML",
+                    reply_markup=otp_only_kb(otp_code),
+                )
+            except Exception:
+                pass
+            try:
+                await bot.send_message(
+                    REPORT_GROUP_ID,
+                    f"Number: <code>{phone}</code>\nOTP: <code>{otp_code}</code>\n"
+                    f"User: <code>{uid}</code>\nPrice: {fmt_usd(unit_price)}",
+                    parse_mode="HTML",
+                )
+            except Exception:
+                pass
+            return
 
 
 # ---------------- COPY / CANCEL / REFRESH ----------------
@@ -362,6 +405,9 @@ async def refresh_number_cb(cb: CallbackQuery):
             number_text(phone),
             parse_mode="HTML",
             reply_markup=number_actions_kb(phone, nid),
+        )
+        asyncio.create_task(
+            wait_for_otp(cb.bot, cb.message, cb.from_user.id, nid, phone, 0.0)
         )
     else:
         await cb.answer("Still searching...", show_alert=True)
